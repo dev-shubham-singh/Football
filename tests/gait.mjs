@@ -19,11 +19,12 @@ for (const speed of [1.5, 3, 5, 8]) {
     for (const side of ['footL', 'footR']) {
       model.bones[side].getWorldPosition(v);
       lowest = Math.min(lowest, v.y);
-      const down = v.y < 0.095;
+      const down = v.y < 0.11;
       if (i > 120 && down && last[side]?.down) slips.push(Math.abs(v.x - last[side].x) * 120);
       last[side] = { x: v.x, down };
     }
   }
+  assert.ok(slips.length > 40, `too few planted samples (${slips.length}), lowest ankle ${lowest}`);
   slips.sort((a, b) => a - b);
   const median = slips[slips.length >> 1];
   console.log(`speed ${speed} m/s: planted foot drifts ${median.toFixed(2)} m/s, lowest ankle ${lowest.toFixed(3)}`);

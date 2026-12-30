@@ -83,6 +83,12 @@ export function teamPlan(m) {
         if (best === m.intended) best = null;
       }
       if (best) { best.tx = bp.x; best.tz = bp.z; best.urgent = true; }
+      // A slow, free ball close by draws a second man as well.
+      if (!m.intended && len(m.ball.vx, m.ball.vz) < 6) {
+        let next = null, nd = 9;
+        for (const p of mates) if (p !== best && p !== ctl && dist(p, m.ball) < nd) { nd = dist(p, m.ball); next = p; }
+        if (next) { next.tx = m.ball.x; next.tz = m.ball.z; next.urgent = true; }
+      }
     } else if (!holding && m.owner.slot.role !== 'GK') {
       const o = m.owner;
       const order = mates.filter((p) => p !== ctl).sort((a, c) => dist(a, o) - dist(c, o));
@@ -114,7 +120,7 @@ export function aiMove(m, p, dt) {
   if (d > (p.speedNow > 0.3 ? 0.4 : 1.1)) {
     const recovering = defender && (b.x - p.x) * dir < -8 && o0 && o0.team !== p.team;
     const breaking = attacker && o0?.team === p.team && b.x * dir > -10 && (p.tx - p.x) * dir > 7;
-    const sprint = p.stamina > 0.35 && d > 4 && (p.urgent || recovering || breaking);
+    const sprint = p.urgent ? p.stamina > 0.15 && d > 1.5 : p.stamina > 0.35 && d > 4 && (recovering || breaking);
     let effort;
     if (p.urgent) effort = 1;
     else if (d > 18 || recovering || breaking) effort = 0.95;
@@ -126,14 +132,15 @@ export function aiMove(m, p, dt) {
     movePlayer(p, 0, 0, false, dt, 1, opts);
   }
   p.speedNow = len(p.vx, p.vz);
-  // Defensive challenges.
+  // Defensive challenges: go in at once when the ball is left exposed.
   const o = m.owner;
-  if (o && o.team !== p.team && p.role2 === 'press' && p.cool <= 0 && !m.isHuman(p.team)) {
-    const od = dist(p, o);
-    if (od < 1.5 && Math.random() < dt * (0.5 + sk.awareness * 1.6)) doTackle(m, p, false);
-    else if (od < 3.2 && od > 1.8 && o.sprint && Math.random() < dt * 0.12 * sk.awareness) doTackle(m, p, true);
-  } else if (o && o.team !== p.team && p.role2 === 'press' && p.cool <= 0 && dist(p, o) < 1.2 && Math.random() < dt * 0.6) {
-    doTackle(m, p, false);
+  if (o && o.team !== p.team && p.cool <= 0) {
+    const od = dist(p, o), bd = dist(p, b), mate = m.isHuman(p.team);
+    const exposed = bd < 1.2 && b.y < 0.8 && bd < od + 0.15;
+    const pressing = p.role2 === 'press';
+    if (exposed && Math.random() < dt * (mate ? 2 : 2 + sk.awareness * 3)) doTackle(m, p, false);
+    else if (pressing && od < 1.5 && Math.random() < dt * (mate ? 0.8 : 0.7 + sk.awareness * 1.8)) doTackle(m, p, false);
+    else if (!mate && pressing && od < 3.2 && od > 1.8 && o.sprint && Math.random() < dt * 0.12 * sk.awareness) doTackle(m, p, true);
   }
 }
 

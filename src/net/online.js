@@ -101,7 +101,7 @@ const round = (v) => Math.round((v || 0) * 1000) / 1000;
 export function snapshot(m, events) {
   const b = m.ball, r = m.restart, id = (p) => (p ? p.id : null);
   return {
-    t: 's', phase: m.phase, half: m.half, clock: round(m.clock), score: m.score, dir: m.dir,
+    t: 's', goalT: round(m.goalT), phase: m.phase, half: m.half, clock: round(m.clock), score: m.score, dir: m.dir,
     ball: [b.x, b.y, b.z, b.vx, b.vy, b.vz].map(round),
     restart: r && { type: r.type, team: r.team, x: r.x, z: r.z, taker: id(r.taker) },
     owner: id(m.owner), last: id(m.lastTouch), ctl: [id(m.controlledBy(0)), id(m.controlledBy(1))],
@@ -113,7 +113,7 @@ export function snapshot(m, events) {
 /** Put a snapshot onto the guest's copy of the match. Positions are eased in by follow(). */
 export function applySnapshot(m, s) {
   const by = (id) => (Number.isInteger(id) ? m.players[id] || null : null);
-  m.phase = s.phase; m.half = s.half; m.clock = num(s.clock, 0, 1e5); m.score = [num(s.score[0], 0, 99), num(s.score[1], 0, 99)]; m.dir = s.dir[0] > 0 ? [1, -1] : [-1, 1];
+  m.goalT = num(s.goalT, 0, 60); m.phase = s.phase; m.half = s.half; m.clock = num(s.clock, 0, 1e5); m.score = [num(s.score[0], 0, 99), num(s.score[1], 0, 99)]; m.dir = s.dir[0] > 0 ? [1, -1] : [-1, 1];
   [m.ball.tx, m.ball.ty, m.ball.tz, m.ball.vx, m.ball.vy, m.ball.vz] = s.ball;
   m.restart = s.restart && { ...s.restart, taker: by(s.restart.taker), t: 0 };
   m.owner = by(s.owner); m.lastTouch = by(s.last);

@@ -21,10 +21,10 @@ export class CameraRig {
       const gx = d * PITCH.HL, a = Math.atan2(-sz, gx - sx);
       px = sx - Math.cos(a) * 10; pz = sz - Math.sin(a) * 10; py = 4.2;
       tx = (sx + gx) / 2 + d * 2; tz = sz / 2; ty = 0.6; fov = 38; rate = 6;
-    } else if (m.phase === 'goal' && (m.mode === 'match' || m.mode === 'practice')) {
+    } else if (m.phase === 'goal' && m.goalT > 1.1 && (m.mode === 'match' || m.mode === 'practice')) {
       // Close-up of the scorer with the far stand behind him.
       const s = m.lastTouch || b;
-      tx = s.x + 0.35; tz = s.z; ty = 1.5; px = s.x + 0.8; pz = s.z + 3.3; py = 1.35; fov = 32; rate = 14;
+      tx = s.x + 0.35; tz = s.z; ty = 1.25; px = s.x + 0.8; pz = s.z + 5.4; py = 1.5; fov = 32; rate = 14;
     } else if (m.phase === 'goal') {
       const s = m.lastTouch || b;
       tx = s.x; tz = s.z; ty = 1; px = s.x - Math.sign(s.x || 1) * 6; pz = s.z + 16; py = 5; fov = 32; rate = 2;

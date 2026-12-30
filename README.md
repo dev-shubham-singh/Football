@@ -99,3 +99,7 @@ The controller also works in the menus: stick to choose, A to select, B to go ba
 - **Online:** one person chooses Multiplayer > Create a room and shares the 5-letter code; the other types it and presses Join room. The host's browser runs the match, so the host should keep the tab in front. No substitutions online.
 - Online play uses [PeerJS](https://peerjs.com) (MIT, in `vendor/`): its free public server introduces the two browsers, which then connect directly, so each side can see the other's IP address. Some restrictive or mobile networks may fail to connect.
 - Test: `python3 tests/multi.py` (see the top of the file).
+
+## Animation credit
+
+Walk, jog, run, sprint and kick are baked from the [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu) (free to use; funded by NSF EIA-0196217), using the BVH conversion by cgspeed.com. Regenerate with `tools/bake-mocap.py`.

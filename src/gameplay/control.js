@@ -38,7 +38,7 @@ export function dribble(m, o, dt) {
   } else if (inReach && o.touchT <= 0 && (off > 0.3 || catching > 0.15 || ahead < 0.35)) {
     // Short touches at a jog, longer ones when sprinting. Weaker dribblers are less tidy.
     const skill = o.attrs.dribbling / 100;
-    let push = o.sprint ? 2.8 - skill * 0.7 : 0.55 + (speed > 3.5 ? 0.35 : 0);
+    let push = o.sprint ? 2.0 - skill * 0.6 : 0.4 + (speed > 3.5 ? 0.3 : 0);
     if (o.shielding) push = 0.25;
     if (off > 1.2) push *= 0.4;
     const err = (Math.random() - 0.5) * (1 - skill) * (o.sprint ? 0.3 : 0.16);
@@ -46,7 +46,7 @@ export function dribble(m, o, dt) {
     const a = move + err + foot - clamp((rx * -Math.sin(move) + rz * Math.cos(move)) * 0.35, -0.25, 0.25);
     const v = off > 0.9 ? Math.min(speed, 3) + push + 0.4 : speed + push;
     b.vx = Math.cos(a) * v; b.vz = Math.sin(a) * v; b.vy = 0; b.spin = 0;
-    o.touchT = o.sprint ? 0.42 : 0.22;
+    o.touchT = o.sprint ? 0.3 : 0.2;
     o.touchAnim = 0.18;
     m.emit('touch', { speed });
   }

@@ -193,6 +193,8 @@ export class View {
     this.time += dt;
     const step = paused ? 0 : dt;
     const mat = this._m ??= new THREE.Matrix4(), v = this._v ??= new THREE.Vector3(), q = this._q ??= new THREE.Quaternion(), s = this._s ??= new THREE.Vector3();
+    const closeUp = m.phase === 'goal' && m.goalT > 1.1 && !orbit && (m.mode === 'match' || m.mode === 'practice');
+    const scorer = closeUp ? m.players.indexOf(m.lastTouch) : -1;
     m.players.forEach((p, i) => {
       const f = this.figures[i];
       if (f.look !== p.look) { this.scene.remove(f.model.root); this.figures[i] = this.makeFigure(p); return; }
@@ -200,13 +202,11 @@ export class View {
       if (!p.off) {
         f.model.root.position.set(p.x, 0, p.z);
         f.model.root.rotation.y = -p.face;
-        f.anim.update(p, step);
+        if (i !== scorer) f.anim.update(p, step);   // the close-up scorer is posed below
       }
       const d = p.off ? 0 : p.state === 'dive' || p.state === 'slide' ? 1.7 : 1.05;
       this.blobs.setMatrixAt(i, mat.compose(v.set(p.x, 0.015, p.z), q, s.set(d, 1, d)));
     });
-    const closeUp = m.phase === 'goal' && !orbit && (m.mode === 'match' || m.mode === 'practice');
-    const scorer = closeUp ? m.players.indexOf(m.lastTouch) : -1;
     if (scorer >= 0) {
       // The scorer turns to the camera with arms spread; nobody blocks the shot.
       m.players.forEach((p, i) => {
@@ -215,9 +215,8 @@ export class View {
       });
       const p = m.players[scorer], f = this.figures[scorer];
       f.model.root.rotation.y = -Math.PI / 2 - 0.15;
-      f.anim.update({ ...p, state: 'celebrate', id: 1, vx: 0, vz: 0 }, step);
-      f.model.bones.spine.rotation.z += 0.12; f.model.bones.neck.rotation.z += 0.2;
-    }
+      f.anim.update({ ...p, state: 'celebrate', id: 0, anim: -2, t: 4, vx: 0, vz: 0 }, step);
+          }
     const r = this.ref, rp = r.p;
     r.model.root.visible = !closeUp && (m.mode === 'match' || m.mode === 'practice');
     if (r.model.root.visible && step) {

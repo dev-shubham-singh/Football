@@ -118,7 +118,7 @@ export class Match {
     this.scorers.push({ team, name: scorer ? scorer.name : '?', ownGoal, minute });
     this.emit('goal', { team, name: scorer?.name, ownGoal, assist: assist?.name, minute });
     this.shot = null; this.owner = null;
-    this.phase = 'goal';
+    this.phase = 'goal'; this.goalT = 0;
     this.pending = { type: 'kickoff', team: 1 - team, t: 4.5 };
     const star = ownGoal ? this.players[team * 11 + 9] : scorer;
     for (const p of this.players) {
@@ -152,6 +152,7 @@ export class Match {
     if (this.phase === 'full' || this.phase === 'half') return;
 
     if (this.phase === 'dead' || this.phase === 'goal') {
+      if (this.phase === 'goal') this.goalT = (this.goalT || 0) + dt;
       if (stepBall(b, dt) === 'net') this.emit('net');
       for (const p of this.players) {
         if (p.off) continue;

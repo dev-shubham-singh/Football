@@ -107,7 +107,8 @@ export function integrate(p, dt) {
     if (p.t <= 0) {
       p.turnTo = undefined;
       const fall = p.state === 'slide' || p.state === 'dive';
-      setState(p, fall ? 'down' : 'run', fall ? 0.45 : 0);
+      p.dived = p.state === 'dive';
+      setState(p, fall ? 'down' : 'run', p.dived ? 0.95 : fall ? 0.45 : 0);
     }
   }
 }
@@ -118,8 +119,19 @@ export function separate(players) {
     for (let j = i + 1; j < players.length; j++) {
       const b = players[j]; if (b.off) continue;
       const dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz;
-      if (d2 >= 0.56 || d2 === 0) continue;
-      const d = Math.sqrt(d2), push = (0.75 - d) * 0.5, nx = dx / d, nz = dz / d;
+      if (d2 >= 0.74 || d2 === 0) continue;
+      const d = Math.sqrt(d2), push = (0.86 - d) * 0.5, nx = dx / d, nz = dz / d;
+      // Running into each other costs both their speed toward the other one.
+      const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+      if (closing > 0 && a.state === 'run' && b.state === 'run') {
+        const k = closing * 0.35;
+        a.vx -= nx * k; a.vz -= nz * k; b.vx += nx * k; b.vz += nz * k;
+        if (closing > 1.2) {
+          const jolt = Math.min(0.28, closing * 0.05);
+          a.bump = (Math.sin(a.face) * nx - Math.cos(a.face) * nz) * jolt;
+          b.bump = -(Math.sin(b.face) * nx - Math.cos(b.face) * nz) * jolt;
+        }
+      }
       // Stronger players give less ground.
       const wa = b.attrs.physical / (a.attrs.physical + b.attrs.physical);
       a.x -= nx * push * 2 * wa; a.z -= nz * push * 2 * wa;

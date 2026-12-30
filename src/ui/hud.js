@@ -62,7 +62,7 @@ export class Hud {
     const c = m.controlledBy(m.local), other = m.controlledBy(1 - m.local);
     const behind = m.mode === 'shootout' || (m.phase === 'restart' && ['penalty', 'freekick'].includes(m.restart.type));
     this.radar.canvas.style.display = behind ? 'none' : 'block';
-    const closeUp = m.phase === 'goal' && (m.mode === 'match' || m.mode === 'practice');
+    const closeUp = m.phase === 'goal' && m.goalT > 1.1 && (m.mode === 'match' || m.mode === 'practice');
     this.el.live.style.display = closeUp ? 'block' : 'none';
     document.body.classList.toggle('closeup', closeUp);
     if (closeUp) this.radar.canvas.style.display = 'none';
