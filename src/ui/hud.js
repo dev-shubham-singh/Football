@@ -9,6 +9,7 @@ export class Hud {
     root.innerHTML = `
       <div class="score"><b class="t0"></b><strong class="num"></strong><b class="t1"></b><time></time></div>
       <div class="card"><span class="emblem"></span><div><b></b><i><u></u></i></div></div>
+      <div class="card two"><span class="emblem"></span><div><b></b><i><u></u></i></div></div>
       <div class="live">APEX XI<small>LIVE</small></div>
       <div class="objective"></div>
       <div class="banner"></div>
@@ -17,7 +18,7 @@ export class Hud {
       <button class="pause" aria-label="Pause">II</button>`;
     this.root = root;
     const q = (s) => root.querySelector(s);
-    this.el = { score: q('.score'), t0: q('.t0'), t1: q('.t1'), num: q('.num'), time: q('time'), card: q('.card'), badge: q('.card .emblem'), name: q('.card b'), stamina: q('.card u'), live: q('.live'), banner: q('.banner'), big: q('.big'), objective: q('.objective') };
+    this.el = { score: q('.score'), t0: q('.t0'), t1: q('.t1'), num: q('.num'), time: q('time'), card: q('.card'), badge: q('.card .emblem'), name: q('.card b'), stamina: q('.card u'), two: q('.card.two'), badge2: q('.card.two .emblem'), name2: q('.card.two b'), stamina2: q('.card.two u'), live: q('.live'), banner: q('.banner'), big: q('.big'), objective: q('.objective') };
     this.radar = q('.radar').getContext('2d');
     this.bannerT = 0; this.bigT = 0;
   }
@@ -29,7 +30,9 @@ export class Hud {
       const c = t.primary, light = ((c >> 16) * 0.3 + ((c >> 8) & 255) * 0.6 + (c & 255) * 0.1) > 150;
       el.style.color = light ? '#10132a' : '#fff';
     }
-    this.el.badge.innerHTML = crest(a);
+    this.el.badge.innerHTML = crest(match.teams[match.local]);
+    this.el.badge2.innerHTML = crest(match.teams[1 - match.local]);
+    this.split = false;   // two people on this screen: show both player cards
     this.el.score.style.display = kind === 'training' ? 'none' : 'flex';
     this.el.objective.textContent = '';
     this.el.banner.classList.remove('on'); this.el.big.classList.remove('on');
@@ -56,7 +59,7 @@ export class Hud {
     const mm = Math.floor(m.clock / 60), ss = Math.floor(m.clock % 60);
     this.el.time.textContent = m.mode === 'shootout' ? 'PENS' : m.rules.timed ? `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : 'PRACTICE';
     this.el.objective.textContent = extra || '';
-    const c = m.controlled;
+    const c = m.controlledBy(m.local), other = m.controlledBy(1 - m.local);
     const behind = m.mode === 'shootout' || (m.phase === 'restart' && ['penalty', 'freekick'].includes(m.restart.type));
     this.radar.canvas.style.display = behind ? 'none' : 'block';
     const closeUp = m.phase === 'goal' && (m.mode === 'match' || m.mode === 'practice');
@@ -64,6 +67,9 @@ export class Hud {
     document.body.classList.toggle('closeup', closeUp);
     if (closeUp) this.radar.canvas.style.display = 'none';
     this.el.card.style.display = c && !c.off && !closeUp ? 'flex' : 'none';
+    const show2 = this.split && other && !other.off && !closeUp;
+    this.el.two.style.display = show2 ? 'flex' : 'none';
+    if (show2) { this.el.name2.textContent = `P2  ${other.num}  ${other.name.split(' ').pop().toUpperCase()}`; this.el.stamina2.style.width = other.stamina * 100 + '%'; }
     if (c) { this.el.name.textContent = `${c.num}  ${c.name.split(' ').pop().toUpperCase()}`; this.el.stamina.style.width = c.stamina * 100 + '%'; }
     const g = this.radar, W = 168, H = 110;
     g.clearRect(0, 0, W, H);
@@ -72,8 +78,8 @@ export class Hud {
     const X = (x) => 4 + (x + PITCH.HL) / PITCH.L * (W - 8), Y = (z) => 4 + (z + PITCH.HW) / PITCH.W * (H - 8);
     for (const p of m.players) {
       if (p.off) continue;
-      g.fillStyle = p === c ? '#37f0ff' : hex(p.team === 0 ? m.teams[0].primary : m.teams[1].primary === m.teams[0].primary ? m.teams[1].secondary : m.teams[1].primary);
-      g.beginPath(); g.arc(X(p.x), Y(p.z), p === c ? 4 : 3, 0, 7); g.fill();
+      g.fillStyle = p === c ? '#37f0ff' : p === other ? '#ff9b2f' : hex(p.team === 0 ? m.teams[0].primary : m.teams[1].primary === m.teams[0].primary ? m.teams[1].secondary : m.teams[1].primary);
+      g.beginPath(); g.arc(X(p.x), Y(p.z), p === c || p === other ? 4 : 3, 0, 7); g.fill();
     }
     g.fillStyle = '#fff'; g.beginPath(); g.arc(X(m.ball.x), Y(m.ball.z), 2.5, 0, 7); g.fill();
   }

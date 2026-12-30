@@ -91,7 +91,7 @@ export function doPass(m, p, type, dx, dz, power = 0, target = null, err = 1) {
     const v = clamp(rollSpeedFor(d, arrive), 11, driven ? 28 : 24) * weak;
     release(m, p, Math.cos(a) * v, 0, Math.sin(a) * v, 0, driven ? 'driven' : type);
   }
-  if (t && m.userSide === p.team && !m.locked) m.setControlled(t);
+  if (t) m.setControlled(t);
   return t;
 }
 
@@ -160,7 +160,7 @@ export function resolveTackle(m, p) {
     const behind = Math.abs(angleDiff(p.face, o.face)) < 0.9 && dOpp < dBall;
     if (dBall < reach && b.y < 0.8 || dOpp < 0.95) {
       p.tackleDone = true;
-      const skill = (m.userSide === p.team ? 1 : m.diff.tackle);
+      const skill = (m.isHuman(p.team) ? 1 : m.diff.tackle);
       let win = (0.55 + (p.attrs.defending - o.attrs.dribbling) / 120 + (slide ? 0.12 : 0)) * skill;
       if (o.shielding) win -= 0.25;
       if (behind) win -= 0.25;

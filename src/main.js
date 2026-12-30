@@ -1,7 +1,11 @@
 import { Match } from './gameplay/match.js';
 import { TEAMS } from './teams/teams.js';
+import { FORMATIONS } from './teams/formations.js';
+import { STADIUMS } from './stadium/stadium.js';
 import { View, detectQuality } from './engine/view.js';
-import { Controls, buzz } from './controls/touch.js';
+import { Controls, PadInput, buzz } from './controls/touch.js';
+import { Pad, PadMenu, pads } from './controls/gamepad.js';
+import { connect, cleanTeam, cleanInput, cleanEvent, snapshot, applySnapshot, follow } from './net/online.js';
 import { Hud } from './ui/hud.js';
 import { Menus } from './ui/menus.js';
 import { settings, load, save } from './core/store.js';
@@ -13,6 +17,9 @@ import { completeMatch, saveCareer } from './gamemodes/career.js';
 
 const $ = (id) => document.getElementById(id);
 const STEP = 1 / 60;
+const IDLE = () => ({ x: 0, z: 0, sprint: false, shield: false, press: false, actions: [] });
+// Full screen is offered on computers; phones use the landscape handling instead.
+const canFullscreen = () => !!document.documentElement.requestFullscreen && matchMedia('(pointer: fine)').matches;
 
 class App {
   constructor() {
@@ -23,11 +30,18 @@ class App {
     this.hud = new Hud($('hud'));
     this.menus = new Menus($('ui'), this);
     this.session = null; this.paused = false; this.acc = 0; this.last = performance.now();
+    this.net = null;
+    this.pad1 = new Pad(); this.pad2 = new Pad(); this.input2 = new PadInput(); this.padMenu = new PadMenu($('ui'));
+    this.setupScreen();
     this.hud.root.querySelector('.pause').addEventListener('click', () => this.pause());
     addEventListener('resize', () => { this.onResize(); this.controls.layout(); });
     addEventListener('orientationchange', () => setTimeout(() => this.onResize(), 250));
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.pause(); suspendAudio(true); } else suspendAudio(false); this.last = performance.now(); });
-    addEventListener('keydown', (e) => { if (e.code === 'Escape' && this.session) this.paused ? this.resume() : this.pause(); });
+    addEventListener('keydown', (e) => {
+      if (e.target.matches?.('input')) return;
+      if (e.code === 'Escape' && this.session) this.togglePause();
+      if (e.code === 'KeyF' && !e.repeat && !e.ctrlKey && !e.metaKey) this.fullscreen();
+    });
     const unlock = () => { unlockAudio(); if (!this.session) { setMusic(true); setCrowd(0.05); } };
     addEventListener('pointerdown', unlock, { once: false, capture: true });
     this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fail('The graphics context was lost. Reload the page, and try the Low graphics preset if it happens again.'); });
@@ -35,6 +49,140 @@ class App {
     this.menus.home();
     requestAnimationFrame((t) => this.frame(t));
   }
+
+  // ---------- PC: full screen and controllers ----------
+  setupScreen() {
+    const button = this.fsButton = document.createElement('button');
+    button.id = 'fullscreen';
+    button.addEventListener('click', (e) => { e.stopPropagation(); this.fullscreen(); button.blur(); });
+    document.body.append(button);
+    const label = () => { button.textContent = document.fullscreenElement ? '⛶ Exit full screen' : '⛶ Full screen (F)'; };
+    document.addEventListener('fullscreenchange', label); label();
+    document.body.classList.toggle('desktop', canFullscreen());
+    // Keyboard and controller players do not need the on-screen buttons; a touch brings them back.
+    const mouse = matchMedia('(pointer: fine)').matches && !navigator.maxTouchPoints;
+    document.body.classList.toggle('nopads', mouse);
+    addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') document.body.classList.remove('nopads'); }, true);
+    addEventListener('gamepaddisconnected', (e) => {
+      if (this.session && (e.gamepad.index === this.pad1.index || e.gamepad.index === this.pad2.index)) this.pause();
+      else this.refreshPads();
+    });
+    addEventListener('gamepadconnected', () => this.refreshPads());
+  }
+  refreshPads() { if (this.menus.current?.[0] === 'multiplayer') this.menus.redraw(); }
+  async fullscreen() {
+    if (!document.documentElement.requestFullscreen) return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      // Browsers only allow this from a click or key press, not from a controller button.
+      if (this.session) this.hud.banner('Press F for full screen', 2);
+    }
+  }
+  /** Read the controllers and hand each one to its player, or to the menu. */
+  pollPads(dt) {
+    const list = pads();
+    const two = this.session?.kind === 'local';
+    // Two on one PC: with a single controller it belongs to player two, and player one has the keyboard.
+    const first = two ? (list.length > 1 ? list[0] : null) : list.find((p) => p.index === this.pad1.index) || list[0];
+    const second = two ? list[list.length > 1 ? 1 : 0] : null;
+    this.pad1.poll(first || null); this.pad2.poll(second || null);
+    for (const pad of [this.pad1, this.pad2]) if (pad.used) document.body.classList.add('nopads');
+    const menu = $('ui').classList.contains('on');
+    const any = [this.pad1, this.pad2].find((p) => p.used || p.hit.a || p.hit.b) || (this.pad1.index !== null ? this.pad1 : this.pad2);
+    if (this.pad1.hit.view || this.pad2.hit.view) this.fullscreen();
+    if (this.session && (this.pad1.hit.menu || this.pad2.hit.menu)) return this.togglePause();
+    if (menu) this.padMenu.update(any, dt, () => { if (this.session) { if (this.paused || this.guestMenu()) this.togglePause(); } else if (this.menus.current) this.menus.back(); });
+    else this.padMenu.focus(null);
+  }
+  togglePause() {
+    if (this.guestMenu()) return this.menus.hide();
+    if (!this.paused) this.pause(); else if (!this.finished && !this.halted) this.resume();
+  }
+  /** An online guest's menu is open over a match that is still running. */
+  guestMenu() { return this.net?.role === 'guest' && !this.paused && !!this.session && $('ui').classList.contains('on'); }
+
+  // ---------- multiplayer ----------
+  startLocal(opts) { this.leaveOnline(); this.startMatch({ ...opts, kind: 'local', versus: true }); }
+
+  async hostOnline(opts) {
+    this.leaveOnline();
+    const net = this.net = { role: 'host', input: IDLE(), out: [], heard: 0, frame: 0 };
+    this.overlay('Creating a room…', '<p>Contacting the matchmaking server.</p>', [['Cancel', () => this.cancelOnline(), true]]);
+    try {
+      const link = await connect('host', null, {
+        code: (code) => this.overlay(`Room code: <b class="roomcode">${code}</b>`, '<p>On the other device open this game, choose Multiplayer, type this code and press Join room. The match starts when they join.</p>', [['Cancel', () => this.cancelOnline(), true]]),
+        open: () => { net.joined = true; },
+        data: (d) => this.hostData(net, d, opts),
+        close: (why) => this.lostOnline(net, why),
+      });
+      if (this.net === net) net.link = link; else link.close();
+    } catch (e) { this.lostOnline(net, e.message); }
+  }
+  hostData(net, d, opts) {
+    if (this.net !== net) return;
+    if (d.t === 'hello') {
+      const away = cleanTeam(d.team);
+      if (!away || net.opts) return;
+      if (away.id === opts.home.id) { away.id += '-2'; away.name += ' II'; away.short = away.short.slice(0, 2) + '2'; [away.primary, away.secondary] = [away.secondary, away.primary]; }
+      net.opts = { ...opts, away, formations: [opts.formations[0], away.formation in FORMATIONS ? away.formation : '4-4-2'], kind: 'online', versus: true };
+      this.startOnline(net);
+    } else if (d.t === 'i') {
+      const next = cleanInput(d);
+      next.actions = net.input.actions.concat(next.actions).slice(0, 4);
+      net.input = next; net.heard = performance.now();
+    }
+  }
+  startOnline(net) {
+    const o = net.opts;
+    net.input = IDLE(); net.out = [];
+    this.startMatch(o);
+    net.link?.send({ t: 'start', home: o.home, away: o.away, formations: o.formations, stadium: o.stadium, duration: settings.duration });
+  }
+
+  async joinOnline(code, team) {
+    this.leaveOnline();
+    const net = this.net = { role: 'guest', sent: 0, last: '' };
+    this.overlay('Joining…', `<p>Room ${code}</p>`, [['Cancel', () => this.cancelOnline(), true]]);
+    try {
+      const link = await connect('guest', code, {
+        open: () => { this.overlay('Connected', '<p>Waiting for the host to start.</p>', [['Leave', () => this.cancelOnline(), true]]); net.link?.send({ t: 'hello', team }); },
+        data: (d) => this.guestData(net, d),
+        close: (why) => this.lostOnline(net, why),
+      });
+      if (this.net !== net) return link.close();
+      net.link = link;
+    } catch (e) { this.lostOnline(net, e.message); }
+  }
+  guestData(net, d) {
+    if (this.net !== net) return;
+    const s = this.session;
+    if (d.t === 'start') {
+      const home = cleanTeam(d.home), away = cleanTeam(d.away);
+      if (!home || !away || !d.formations?.every((f) => f in FORMATIONS)) return this.lostOnline(net, 'The host is running a different version of the game. Reload both.');
+      const match = new Match({ home, away, formations: d.formations, duration: (+d.duration || 4) * 60, userSide: 0, versus: true });
+      match.local = 1; match.drain();
+      this.begin({ match, kind: 'online', opts: {} }, { stadium: STADIUMS.some((x) => x.id === d.stadium) ? d.stadium : undefined });
+      this.hud.big('KICK OFF', `You are ${away.name}`, 2.5);
+    } else if (!s || s.kind !== 'online') return;
+    else if (d.t === 's') {
+      const m = s.match;
+      applySnapshot(m, d);
+      for (const e of d.events) this.handle(cleanEvent(e));
+    } else if (d.t === 'pause') {
+      if (d.on && !this.finished) { if (!this.halted) { this.halted = true; this.paused = true; this.controls.reset(); this.checkOrientation(); this.overlay('Paused by the host', '', [['Leave match', () => this.quit(), true]]); } }
+      else if (!d.on && this.halted) { this.halted = false; this.resume(); }
+    }
+  }
+  lostOnline(net, why) {
+    if (this.net !== net) return;
+    this.leaveOnline();
+    if (this.session?.kind === 'online') { this.paused = true; this.finished = true; this.controls.reset(); this.checkOrientation(); }
+    this.overlay('Online match', `<p>${why}</p>`, [['Main menu', () => this.quit(), true]]);
+  }
+  leaveOnline() { this.net?.link?.close(); this.net = null; }
+  cancelOnline() { this.leaveOnline(); $('ui').className = 'on'; this.menus.home(); this.menus.open('multiplayer'); }
 
   /** AI-vs-AI match behind the menus. */
   attract() {
@@ -66,6 +214,8 @@ class App {
 
   begin(session, opts) {
     this.landscape();
+    this.halted = false; this.input2.reset();
+    this.view.rig.shared = session.kind === 'local';
     unlockAudio(); setMusic(false); setCrowd(0.16); sound.start();
     this.session = session; this.paused = false; this.acc = 0; this.halfShown = false; this.finished = false;
     this.view.rig.mode = settings.camera;
@@ -74,6 +224,7 @@ class App {
     this.view.target = null;
     if (session.drill) this.view.setCones(session.drill.gates);
     this.hud.setup(session.match, session.kind);
+    this.hud.split = session.kind === 'local';
     this.controls.reset(); this.controls.labelled = false; this.controls.layout();
     this.menus.hide();
     this.playing(true);
@@ -118,9 +269,13 @@ class App {
   // ---------- pause, results ----------
   pause() {
     if (!this.session || this.paused || this.finished) return;
-    this.paused = true; this.controls.reset(); this.checkOrientation(); this.pauseMenu();
+    // An online guest cannot stop the host's clock: it gets a menu while play goes on.
+    if (this.net?.role === 'guest') return this.overlay('Menu', '<p>The match is still being played. Only the host can pause it.</p>', [['Leave match', () => this.quit()], ['Back to match', () => this.menus.hide(), true]]);
+    this.paused = true; this.controls.reset(); this.input2.reset(); this.checkOrientation(); this.pauseMenu();
+    this.net?.link?.send({ t: 'pause', on: true });
   }
   resume() {
+    if (this.net?.role === 'host') this.net.link?.send({ t: 'pause', on: false });
     this.paused = false; this.menus.hide(); this.last = performance.now(); this.checkOrientation();
   }
   overlay(title, body, buttons) {
@@ -143,6 +298,7 @@ class App {
     if (!s.drill && !s.shootout) buttons.push(['Substitutes', () => this.subsMenu()]);
     buttons.push(['Resume', () => this.resume(), true]);
     if (s.kind === 'tournament' || s.kind === 'career') buttons.splice(1, 1);
+    if (s.kind === 'online') buttons.splice(0, buttons.length, ['Leave match', () => this.quit()], ['Resume', () => this.resume(), true]);
     this.overlay('Paused', `<p>Camera: ${settings.camera}</p>${s.drill ? `<p>${s.drill.def.goal}</p>` : this.statsTable(m)}`, buttons);
   }
   subsMenu(out = null) {
@@ -157,6 +313,7 @@ class App {
     }
   }
   quit() {
+    this.leaveOnline(); this.halted = false;
     this.session = null; this.paused = false; this.view.trophy = null; this.view.target = null;
     this.playing(false); document.body.classList.remove('closeup'); this.attract(); setMusic(true); setCrowd(0.05); this.menus.home();
   }
@@ -164,6 +321,7 @@ class App {
   halfTime() {
     const m = this.session.match;
     this.paused = true; this.controls.reset();
+    if (this.net?.role === 'guest') { this.halted = true; return this.overlay('Half time', this.statsTable(m) + '<p>Waiting for the host to start the second half.</p>', [['Leave match', () => this.quit(), true]]); }
     this.overlay('Half time', this.statsTable(m), [['Start second half', () => { m.secondHalf(); this.resume(); }, true]]);
   }
 
@@ -171,6 +329,11 @@ class App {
     const s = this.session, m = s.match;
     this.finished = true; this.paused = true; this.controls.reset(); save('played', load('played', 0) + 1);
     const again = [['Main menu', () => this.quit()]];
+    if (s.kind === 'online') {
+      const net = this.net;
+      if (net?.role === 'host') return this.overlay('Full time', this.statsTable(m), [['Leave', () => this.quit()], ['Rematch', () => this.startOnline(net), true]]);
+      return this.overlay('Full time', this.statsTable(m) + '<p>The host can start a rematch.</p>', [['Leave', () => this.quit(), true]]);
+    }
     if (s.shootout) {
       if (s.then) return this.finishCompetitive(s.then.match, m.score);
       return this.overlay(s.shootout.winner === 0 ? 'You win the shootout!' : 'Shootout lost', `<h3 class="final">${m.teams[0].name} ${m.score[0]} – ${m.score[1]} ${m.teams[1].name}</h3>`, [...again, ['Again', () => this.replay(), true]]);
@@ -211,7 +374,9 @@ class App {
     requestAnimationFrame((t) => this.frame(t));
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
+    this.pollPads(dt);
     const s = this.session;
+    this.fsButton.hidden = !canFullscreen() || !!s && !this.paused && !$('ui').classList.contains('on');
     if (!s) {
       const m = this.demo;
       m.update(STEP); if (m.phase === 'half') m.secondHalf(); m.drain();
@@ -219,26 +384,41 @@ class App {
       return;
     }
     const m = s.match, run = !this.paused && !this.blocked && !this.finished;
+    const guest = s.kind === 'online' && m.local === 1;
+    this.controls.active = run;
     if (run) {
-      this.controls.active = true;
-      this.updateControlMode(m);
-      const raw = this.controls.read();
-      const w = this.view.rig.toWorld(raw.x, raw.y);
-      const input = { ...raw, x: w.x, z: w.z };
-      this.acc = Math.min(this.acc + dt, STEP * 4);
-      while (this.acc >= STEP && !this.finished && !this.paused) {
-        this.acc -= STEP;
-        m.update(STEP, input);
-        input.actions = [];
-        const events = m.drain();
-        s.shootout?.update(STEP, events);
-        s.drill?.update(STEP, events);
-        const all = events.concat(m.drain());
-        for (const e of all) this.handle(e);
+      this.updateControlMode(m, m.local, this.controls);
+      this.pad1.apply(this.controls);
+      const input = this.worldInput(this.controls);
+      let other = IDLE();
+      if (s.kind === 'local') {
+        this.updateControlMode(m, 1, this.input2);
+        this.pad2.apply(this.input2);
+        other = this.worldInput(this.input2);
+      }
+      if (guest) {
+        this.sendInput(now, $('ui').classList.contains('on') ? IDLE() : input);
+        follow(m, dt);
+      } else {
+        const net = this.net?.role === 'host' && s.kind === 'online' ? this.net : null;
+        if (net) other = now - net.heard > 600 ? IDLE() : net.input;
+        this.acc = Math.min(this.acc + dt, STEP * 4);
+        while (this.acc >= STEP && !this.finished && !this.paused) {
+          this.acc -= STEP;
+          m.update(STEP, input, other);
+          input.actions = []; other.actions = [];
+          const events = m.drain();
+          s.shootout?.update(STEP, events);
+          s.drill?.update(STEP, events);
+          const all = events.concat(m.drain());
+          if (net) net.out.push(...all);
+          for (const e of all) this.handle(e);
+        }
       }
       this.view.adapt(dt);
-    } else this.controls.active = false;
+    }
     if (!this.session) return;
+    this.sendState(m);
     this.view.target = s.drill && !s.drill.done ? s.drill.target : null;
     this.view.render(dt, { paused: !run && !this.presenting });
     let extra = '';
@@ -247,11 +427,35 @@ class App {
     if (this.controls.mode === 'keeper') extra += '  ·  Push the stick to the side you want to dive';
     this.hud.update(m, run ? dt : 0, extra);
   }
-  updateControlMode(m) {
+  /** Stick directions are relative to the screen; the match wants pitch directions. */
+  worldInput(controls) {
+    const raw = controls.read();
+    const w = this.view.rig.toWorld(raw.x, raw.y);
+    return { ...raw, x: w.x, z: w.z };
+  }
+  sendInput(now, input) {
+    const net = this.net;
+    if (!net?.link) return;
+    const msg = { t: 'i', ...input };
+    const key = `${msg.sprint}${msg.shield}${msg.press}`;
+    if (!input.actions.length && key === net.last && now - net.sent < 33) return;
+    net.sent = now; net.last = key;
+    net.link.send(msg);
+  }
+  /** Host: send the state of play about 30 times a second, and at once when something happens. */
+  sendState(m) {
+    const net = this.net;
+    if (net?.role !== 'host' || !net.link || this.session?.kind !== 'online') return;
+    if (!net.out.length && (this.paused || ++net.frame % 2)) return;
+    net.link.send(snapshot(m, net.out));
+    net.out = [];
+  }
+  updateControlMode(m, team, controls) {
+    const mine = m.controlledBy(team);
     let mode = 'defend';
-    if (m.phase === 'restart') mode = m.restart.taker === m.controlled ? 'setpiece' : m.restart.type === 'penalty' && m.restart.team !== 0 ? 'keeper' : 'attack';
-    else if ((m.owner || m.lastTouch)?.team === 0) mode = 'attack';
-    this.controls.setMode(mode);
+    if (m.phase === 'restart') mode = m.restart.taker === mine ? 'setpiece' : m.restart.type === 'penalty' && m.restart.team !== team ? 'keeper' : 'attack';
+    else if ((m.owner || m.lastTouch)?.team === team) mode = 'attack';
+    controls.setMode(mode);
   }
   handle(e) {
     const m = this.session.match;

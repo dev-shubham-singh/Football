@@ -13,6 +13,7 @@ import { keeperThink, keeperSave } from '../ai/keeper.js';
 const newStats = () => ({ shots: 0, onTarget: 0, passes: 0, tackles: 0, fouls: 0, corners: 0, offsides: 0, yellows: 0, reds: 0, saves: 0, possession: 0 });
 const KICK_REACH = 1.6;   // a leg can stretch to strike a ball this far off
 const EMPTY = { x: 0, z: 0, sprint: false, shield: false, press: false, actions: [] };
+const newSeat = () => ({ controlled: null, input: null, pressing: false, buffer: null, queued: null, passLatch: null, keeperGuess: 0 });
 
 export class Match {
   constructor(opts) {
@@ -43,11 +44,16 @@ export class Match {
     this.clockReal = 0;
     this.phase = 'restart';
     this.owner = null; this.lastTouch = null; this.prevTouch = null;
-    this.controlled = null; this.locked = null;
+    this.locked = null;
+    // One seat per side that a person is playing: userSide is player one, versus adds the other side.
+    this.seats = [null, null];
+    if (userSide !== null) this.seats[userSide] = newSeat();
+    if (userSide !== null && opts.versus) this.seats[1 - userSide] = newSeat();
+    this.local = userSide ?? 0;   // the side this screen follows (an online guest sets 1)
     this.planT = 0;
     this.touchLog = [];
     this.locked = opts.locked ? this.addCareerPlayer(opts.locked) : null;
-    if (userSide !== null) this.controlled = this.locked || this.players[userSide * 11 + 9];
+    this.seats.forEach((s, t) => { if (s) s.controlled = this.locked || this.players[t * 11 + 9]; });
     if (!this.rules.drill) setupRestart(this, 'kickoff', 0);
   }
 
@@ -61,12 +67,19 @@ export class Match {
     return slot;
   }
 
+  get controlled() { return this.seats[this.userSide]?.controlled ?? null; }
+  set controlled(p) { const s = this.seats[this.userSide]; if (s) s.controlled = p; }
+  isHuman(team) { return !!this.seats[team]; }
+  controlledBy(team) { return this.seats[team]?.controlled ?? null; }
+  /** The seat currently steering this player, if any. */
+  seatOf(p) { const s = this.seats[p.team]; return s && s.controlled === p ? s : null; }
+
   emit(type, data = {}) { this.events.push({ type, ...data }); }
   drain() { const e = this.events; this.events = []; return e; }
   inBox(team, x, z) { const own = -this.dir[team] * PITCH.HL; return Math.abs(x - own) < PITCH.BOX_D && Math.abs(z) < PITCH.BOX_HW; }
   offsideCheck(p) { offsideCheck(this, p); }
   foul(a, b, r) { callFoul(this, a, b, r); }
-  setControlled(p) { if (!this.locked && p && p.team === this.userSide && !p.off) this.controlled = p; }
+  setControlled(p) { const s = p && this.seats[p.team]; if (!this.locked && s && !p.off) s.controlled = p; }
 
   touch(p) {
     if (this.lastTouch !== p) { this.prevTouch = this.lastTouch; this.lastTouch = p; }
@@ -87,9 +100,9 @@ export class Match {
     if (p.slot.role === 'GK') this.ball.vx = this.ball.vy = this.ball.vz = this.ball.spin = 0;
     else firstTouch(this, p, nearestOpp(this, p) < 1.8);
     this.touch(p);
-    p.think = this.userSide === p.team ? 0.25 : this.diff.reaction;
+    p.think = this.isHuman(p.team) ? 0.25 : this.diff.reaction;
     if (p.slot.role === 'GK') p.hold = 1.4;
-    if (this.userSide === p.team && !this.locked) this.controlled = p;
+    this.setControlled(p);
   }
 
   goal(team) {
@@ -128,7 +141,10 @@ export class Match {
 
   drillOut() { this.emit('drillOut'); this.phase = 'dead'; this.pending = null; this.owner = null; }
 
-  update(dt, input = EMPTY) {
+  /** input drives player one; other drives the second person in a versus match. */
+  update(dt, input = EMPTY, other = EMPTY) {
+    const inputs = [EMPTY, EMPTY];
+    if (this.userSide !== null) { inputs[this.userSide] = input; inputs[1 - this.userSide] = other; }
     this.clockReal += dt;
     const b = this.ball;
     if (this.phase === 'full' || this.phase === 'half') return;
@@ -149,17 +165,21 @@ export class Match {
       }
       return;
     }
-    if (this.phase === 'restart') { this.updateRestart(dt, input); return; }
+    if (this.phase === 'restart') { this.updateRestart(dt, inputs); return; }
 
     // ---- open play ----
     if ((this.planT -= dt) <= 0) { this.planT = 0.1; teamPlan(this); }
-    this.pressing = input.press;
-    const ctl = this.userSide !== null ? this.controlled : null;
-    if (ctl) this.userControl(ctl, input, dt);
+    const ctls = [null, null];
+    this.seats.forEach((s, t) => {
+      if (!s) return;
+      s.pressing = inputs[t].press; ctls[t] = s.controlled;
+      if (ctls[t]) this.userControl(ctls[t], inputs[t], dt, s);
+    });
     for (const p of this.players) {
       if (p.off) continue;
-      p.shielding = p === ctl ? input.shield && this.owner === p : p.state === 'run' && this.owner === p && len(p.vx, p.vz) < 1.5;
-      if (p !== ctl) {
+      const user = p === ctls[p.team];
+      p.shielding = user ? inputs[p.team].shield && this.owner === p : p.state === 'run' && this.owner === p && len(p.vx, p.vz) < 1.5;
+      if (!user) {
         if (p.slot.role === 'GK' && this.owner !== p) keeperThink(this, p, dt);
         else if (this.owner === p) {
           if (p.slot.role === 'GK') this.keeperDistribute(p, dt);
@@ -176,7 +196,7 @@ export class Match {
     this.updateBall(dt);
     if (this.owner) this.stats[this.owner.team].possession += dt;
     if (this.phase === 'play') checkBounds(this);
-    if (ctl && !this.locked && (ctl.off || ctl.slot.role === 'GK' && this.owner !== ctl)) this.switchPlayer(input);
+    if (!this.locked) ctls.forEach((c, t) => { if (c && (c.off || c.slot.role === 'GK' && this.owner !== c)) this.switchPlayer(inputs[t], t); });
   }
 
   updateBall(dt) {
@@ -238,7 +258,7 @@ export class Match {
         if (this.phase !== 'play') return true;
         const goalNear = Math.abs(d * PITCH.HL - p.x) < 15 && Math.abs(p.z) < 14;
         if (goalNear) doShot(this, p, -p.z / 20 + (Math.random() - 0.5), 0.35, false, 1.2);
-        else if (p === this.controlled) doPass(this, p, 'pass', this.input?.x || d, this.input?.z || 0);
+        else if (this.seatOf(p)) { const i = this.seatOf(p).input; doPass(this, p, 'pass', i?.x || d, i?.z || 0); }
         else doPass(this, p, 'pass', d, -p.z * 0.02);
       } else {
         // Chest control or body block.
@@ -270,16 +290,16 @@ export class Match {
     doPass(this, k, best && dist(best, k) > 22 ? 'lob' : 'pass', d, 0, 0.5, best);
   }
 
-  userControl(p, input, dt) {
-    this.input = input;
+  userControl(p, input, dt, seat) {
+    seat.input = input;
     let { x, z } = input;
     const mine = this.owner === p;
     // A stick still pushed the way the pass was played must not steer the receiver away:
     // he meets the ball himself until the stick is released or deliberately moved.
-    const L = this.passLatch;
+    const L = seat.passLatch;
     if (L) {
       const held = len(x, z) > 0.15 && Math.abs(angleDiff(Math.atan2(z, x), L.a)) < 0.9;
-      if (!held || mine || (this.owner && this.owner !== p) || (L.t -= dt) <= 0) this.passLatch = null;
+      if (!held || mine || (this.owner && this.owner !== p) || (L.t -= dt) <= 0) seat.passLatch = null;
       else if (this.intended === p) x = z = 0;
     }
     if (p.state === 'run') {
@@ -300,43 +320,43 @@ export class Match {
         const rx = b.x - p.x, rz = b.z - p.z, d = len(rx, rz), m = len(x, z);
         if (d > 0.75 && m > 0.08) {
           // Never let the two directions cancel: if the ball is behind, turn and get it.
-          const behind = x * rx + z * rz < 0 || this.queued;
+          const behind = x * rx + z * rz < 0 || seat.queued;
           const k = behind && d > PLAY_RADIUS * 0.9 ? 1 : clamp((d - 1.1) / 0.9, 0, 0.85);
           x = x * (1 - k) + (rx / d) * m * k; z = z * (1 - k) + (rz / d) * m * k;
-        } else if (d > PLAY_RADIUS * 0.9 && m <= 0.08) { const pace = this.queued ? 1 : 0.3; x = rx / d * pace; z = rz / d * pace; }
+        } else if (d > PLAY_RADIUS * 0.9 && m <= 0.08) { const pace = seat.queued ? 1 : 0.3; x = rx / d * pace; z = rz / d * pace; }
       } else if (o && o.team !== p.team && !input.sprint && dist(p, o) < 7) opts.faceAt = Math.atan2(b.z - p.z, b.x - p.x);
       else if (!o && this.intended === p && dist(p, b) < 6) opts.faceAt = Math.atan2(b.z - p.z, b.x - p.x);
       movePlayer(p, x, z, input.sprint, dt, 1, opts);
     }
     for (const a of input.actions) {
-      if (a.type === 'switch') { this.switchPlayer(input); return; }
+      if (a.type === 'switch') { this.switchPlayer(input, p.team); return; }
       if (a.type === 'tackle' || a.type === 'slide') { if (!mine) doTackle(this, p, a.type === 'slide'); continue; }
       const loose = !this.owner && dist(p, this.ball) < 1.5 && this.ball.y < 2.4;
-      if (mine || loose) this.userKick(p, a, input);
+      if (mine || loose) this.userKick(p, a, input, seat);
       else if (this.locked && this.owner?.team === p.team) {
         // Career: call for the ball.
         const o = this.owner;
         if (a.type !== 'shoot') doPass(this, o, a.type === 'through' ? 'through' : a.type === 'lob' ? 'lob' : 'pass', p.x - o.x, p.z - o.z, 0.2, p);
-      } else this.buffer = { a, t: 0.45 };
+      } else seat.buffer = { a, t: 0.45 };
     }
     // A kick waits until the carrier's stride brings the ball within reach.
-    if (this.queued) {
-      this.queued.t -= dt;
-      if (this.owner !== p || this.queued.p !== p || this.queued.t <= 0) this.queued = null;
-      else if (dist(p, this.ball) < KICK_REACH) { const q = this.queued; this.queued = null; this.userKick(p, q.a, q.input); }
+    if (seat.queued) {
+      seat.queued.t -= dt;
+      if (this.owner !== p || seat.queued.p !== p || seat.queued.t <= 0) seat.queued = null;
+      else if (dist(p, this.ball) < KICK_REACH) { const q = seat.queued; seat.queued = null; this.userKick(p, q.a, q.input, seat); }
     }
     // First-time kicks: buttons pressed just before the ball arrives.
-    if (this.buffer) {
-      this.buffer.t -= dt;
-      if (this.owner === p && dist(p, this.ball) < KICK_REACH || !this.owner && dist(p, this.ball) < 1.1 && this.ball.y < 2.2) { this.userKick(p, this.buffer.a, input, true); this.buffer = null; }
-      else if (this.buffer.t <= 0) this.buffer = null;
+    if (seat.buffer) {
+      seat.buffer.t -= dt;
+      if (this.owner === p && dist(p, this.ball) < KICK_REACH || !this.owner && dist(p, this.ball) < 1.1 && this.ball.y < 2.2) { this.userKick(p, seat.buffer.a, input, seat, true); seat.buffer = null; }
+      else if (seat.buffer.t <= 0) seat.buffer = null;
     }
   }
 
-  userKick(p, a, input, firstTime = false) {
+  userKick(p, a, input, seat, firstTime = false) {
     const x = input.x, z = input.z;
     if (this.owner === p && dist(p, this.ball) >= KICK_REACH) {
-      this.queued = { p, a, input: { x, z }, t: 1.2 };
+      seat.queued = { p, a, input: { x, z }, t: 1.2 };
       return;
     }
     const err = firstTime ? 1.4 : 1;
@@ -344,15 +364,16 @@ export class Match {
     else if (a.type === 'finesse') doShot(this, p, z, a.power, true, err);
     else {
       const t = doPass(this, p, a.type, x, z, a.power, null, err);
-      if (t && len(x, z) > 0.15) this.passLatch = { a: Math.atan2(z, x), t: 3.5 };
+      if (t && len(x, z) > 0.15) seat.passLatch = { a: Math.atan2(z, x), t: 3.5 };
     }
   }
 
-  switchPlayer(input) {
-    if (this.locked || this.userSide === null) return;
-    const b = this.ball, cur = this.controlled;
+  switchPlayer(input, team = this.userSide) {
+    const seat = this.seats[team];
+    if (this.locked || !seat) return;
+    const b = this.ball, cur = seat.controlled;
     const fx = b.x + b.vx * 0.35, fz = b.z + b.vz * 0.35;
-    const list = this.players.filter((p) => p.team === this.userSide && !p.off && p !== cur && p.slot.role !== 'GK');
+    const list = this.players.filter((p) => p.team === team && !p.off && p !== cur && p.slot.role !== 'GK');
     list.sort((p, q) => {
       const score = (r) => {
         let s = len(r.x - fx, r.z - fz);
@@ -361,13 +382,20 @@ export class Match {
       };
       return score(p) - score(q);
     });
-    if (list[0]) { this.controlled = list[0]; this.emit('switch'); }
+    if (list[0]) { seat.controlled = list[0]; this.emit('switch'); }
   }
 
-  updateRestart(dt, input) {
+  updateRestart(dt, inputs) {
     const r = this.restart, p = r.taker, b = this.ball;
     r.t += dt;
-    const user = this.userSide === r.team && this.controlled === p;
+    const input = inputs[r.team];
+    const user = this.controlledBy(r.team) === p;
+    // Let a person dive as goalkeeper against a penalty.
+    const keeping = this.seats[1 - r.team];
+    if (r.type === 'penalty' && keeping) {
+      const k = inputs[1 - r.team];
+      if (len(k.x, k.z) > 0.3) keeping.keeperGuess = Math.abs(k.z) > Math.abs(k.x) ? Math.sign(k.z) : 0;
+    }
     b.y = r.type === 'throwin' ? 1.9 : R;
     b.x = r.x; b.z = r.z;
     for (const q of this.players) if (!q.off) integrate(q, dt);
@@ -383,10 +411,6 @@ export class Match {
       if (!act && r.t > 15) act = { type: r.type === 'penalty' ? 'shoot' : 'pass', power: 0.4 };
       if (act && r.t > 0.35) this.takeRestart(act, input);
     } else {
-      // Let the player dive as goalkeeper against an AI penalty.
-      if (r.type === 'penalty' && this.userSide === 1 - r.team) {
-        if (len(input.x, input.z) > 0.3) this.keeperGuess = Math.abs(input.z) > Math.abs(input.x) ? Math.sign(input.z) : 0;
-      }
       if (r.t > (r.type === 'kickoff' ? 1.6 : r.type === 'penalty' || r.type === 'freekick' ? 2.6 : 1.5)) this.aiRestart();
     }
   }
@@ -416,7 +440,7 @@ export class Match {
     const keeper = this.players[(1 - r.team) * 11];
     this.owner = p; p.cool = 0;
     this.lastTouch = p; this.prevTouch = null;
-    const err = this.userSide === r.team ? 1 : this.diff.error;
+    const err = this.isHuman(r.team) ? 1 : this.diff.error;
     const shot = act.type === 'shoot' || act.type === 'finesse';
     const noOff = r.type === 'throwin' || r.type === 'corner' || r.type === 'goalkick';
     if (noOff) this.noOffside = true;
@@ -432,15 +456,15 @@ export class Match {
       if (r.type === 'freekick') keeper.react = 0.4 / this.diff.keeper;
       if (r.type === 'penalty') {
         // The keeper commits to a side as the ball is struck.
-        const human = this.userSide === keeper.team;
+        const seat = this.seats[keeper.team], human = !!seat;
         const read = Math.random() < 0.3 * this.diff.keeper;
-        const side = human ? (this.keeperGuess ?? 0) : read ? Math.sign(this.ball.vz) : [-1, 0, 1][(Math.random() * 3) | 0];
+        const side = human ? (seat.keeperGuess ?? 0) : read ? Math.sign(this.ball.vz) : [-1, 0, 1][(Math.random() * 3) | 0];
         keeper.react = 9;
         if (side) {
           keeper.vz = side * 5.2; keeper.diveZ = side; keeper.diveY = clamp(human ? 0.8 : 0.3 + Math.random() * 1.4, 0.2, 2);
           setState(keeper, 'dive', 0.8);
         }
-        this.keeperGuess = 0;
+        if (seat) seat.keeperGuess = 0;
       }
     } else {
       doPass(this, p, shot ? 'pass' : act.type, input.x, input.z, act.power, target, err);
@@ -471,7 +495,8 @@ export class Match {
 
   sendOff(p) {
     p.off = true; p.x = 0; p.z = -PITCH.HW - 6; p.vx = p.vz = 0;
-    if (p === this.controlled) this.controlled = this.players.find((q) => q.team === p.team && !q.off && q.slot.role !== 'GK');
+    const seat = this.seatOf(p);
+    if (seat) seat.controlled = this.players.find((q) => q.team === p.team && !q.off && q.slot.role !== 'GK');
   }
 
   substitute(playerId, benchIndex) {

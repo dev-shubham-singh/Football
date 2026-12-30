@@ -3,7 +3,7 @@ import { PITCH } from '../core/config.js';
 import { predict } from '../physics/ball.js';
 import { setState, movePlayer } from '../players/player.js';
 
-const keeperSkill = (m, k) => (k.attrs.keeping / 85) * (m.userSide === k.team ? 1 : m.diff.keeper);
+const keeperSkill = (m, k) => (k.attrs.keeping / 85) * (m.isHuman(k.team) ? 1 : m.diff.keeper);
 
 /** Positioning, reading shots and diving. */
 export function keeperThink(m, k, dt) {

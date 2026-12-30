@@ -112,6 +112,10 @@ export class View {
     this.ring = ring(0x4dff6a, 0.55, 0.68);
     this.arrow = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.34, 4).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0x37f0ff }));
     this.targetRing = ring(0xffd23f, 0.9, 1.25);
+    // The other person's player in a two-player match.
+    this.ring2 = ring(0xff9b2f, 0.55, 0.68);
+    this.arrow2 = new THREE.Mesh(this.arrow.geometry, new THREE.MeshBasicMaterial({ color: 0xff9b2f }));
+    scene.add(this.arrow2);
     this.aim = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 0.18).rotateX(-Math.PI / 2).translate(2.4, 0, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }));
     scene.add(this.arrow, this.aim);
     this.cones = [];
@@ -232,16 +236,26 @@ export class View {
     const sp = Math.hypot(b.vx, b.vz);
     if (sp > 0.1 && step) this.ball.rotateOnWorldAxis(v.set(b.vz / sp, 0, -b.vx / sp), sp * step / R_BALL);
 
-    const c = m.controlled;
+    const c = m.controlledBy(m.local), c2 = m.controlledBy(1 - m.local);
     const show = !!c && !c.off && m.phase !== 'goal' && !orbit;
+    const set = m.mode === 'shootout' || (m.phase === 'restart' && ['penalty', 'freekick'].includes(m.restart.type));
     this.ring.visible = show;
-    this.arrow.visible = show && !(m.mode === 'shootout' || (m.phase === 'restart' && ['penalty', 'freekick'].includes(m.restart.type)));
+    this.arrow.visible = show && !set;
     if (show) {
       this.ring.position.set(c.x, 0.035, c.z);
       this.arrow.position.set(c.x, 2.35 + Math.sin(this.time * 5) * 0.06, c.z);
     }
-    this.aim.visible = show && m.phase === 'restart' && m.restart.taker === c;
-    if (this.aim.visible) { this.aim.position.set(b.x, 0.05, b.z); this.aim.rotation.y = -c.face; }
+    const show2 = !!c2 && !c2.off && m.phase !== 'goal' && !orbit;
+    this.ring2.visible = show2;
+    this.arrow2.visible = show2 && !set;
+    if (show2) {
+      this.ring2.position.set(c2.x, 0.035, c2.z);
+      this.arrow2.position.set(c2.x, 2.35 + Math.sin(this.time * 5) * 0.06, c2.z);
+    }
+    const taker = m.phase === 'restart' ? m.restart.taker : null;
+    const aiming = taker && (taker === c || taker === c2) ? taker : null;
+    this.aim.visible = !!aiming && !orbit;
+    if (this.aim.visible) { this.aim.position.set(b.x, 0.05, b.z); this.aim.rotation.y = -aiming.face; }
     this.targetRing.visible = !!this.target;
     if (this.target) { this.targetRing.position.set(this.target.x, 0.04, this.target.z); this.targetRing.scale.setScalar(1 + Math.sin(this.time * 6) * 0.1); }
 
@@ -267,7 +281,7 @@ export class View {
     } else if (!paused) this.rig.update(m, dt, this.camera.aspect);
     if (this.trophy) {
       this.trophy.rotation.y += dt;
-      this.ring.visible = this.arrow.visible = this.aim.visible = this.ball.visible = false;
+      this.ring.visible = this.arrow.visible = this.ring2.visible = this.arrow2.visible = this.aim.visible = this.ball.visible = false;
       this.camera.position.set(0, 2.6, 6.5); this.camera.lookAt(0, 1.4, 0);
       if (this.confettiT <= 0) this.burst(0, 0);
     }

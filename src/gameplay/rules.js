@@ -98,11 +98,12 @@ export function setupRestart(m, type, team, x = 0, z = 0) {
   }
   m.phase = 'restart';
   m.restart = { type, team, x, z, taker, t: 0 };
-  if (m.userSide === team && !m.locked) m.setControlled(taker);
-  else if (m.userSide !== null && !m.locked) {
-    const mine = active.filter((p) => p.team === m.userSide && p.slot.role !== 'GK').sort((p, q) => dist(p, b) - dist(q, b))[0];
+  if (!m.locked) m.seats.forEach((seat, t) => {
+    if (!seat) return;
+    if (t === team) return m.setControlled(taker);
+    const mine = active.filter((p) => p.team === t && p.slot.role !== 'GK').sort((p, q) => dist(p, b) - dist(q, b))[0];
     if (mine) m.setControlled(mine);
-  }
+  });
   m.emit('restart', { kind: type, team });
 }
 

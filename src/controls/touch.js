@@ -21,7 +21,7 @@ const LABELS = {
 
 /** Virtual joystick plus action buttons, with keyboard fallback for desktop testing. */
 export class Controls {
-  constructor(root) {
+  constructor(root, headless = null) {
     this.root = root;
     this.stick = { x: 0, y: 0, id: null, ox: 0, oy: 0 };
     this.held = {}; this.released = {};
@@ -29,6 +29,9 @@ export class Controls {
     this.keys = new Set();
     this.mode = 'attack';
     this.sprintHeld = false;
+    this.padStick = null;
+    this.keyboard = true;
+    if (headless) { this.power = headless(); this.knob = headless(); this.base = { style: {}, classList: { remove() {} } }; this.buttons = {}; return; }
     root.innerHTML = `<div class="stick-zone"><div class="stick"><div class="knob"></div></div></div>
       <div class="pad">${BUTTONS.map(([id]) => `<button class="btn" data-b="${id}"></button>`).join('')}</div>
       <div class="power"><i></i></div>`;
@@ -58,6 +61,7 @@ export class Controls {
     this.mode = mode; this.labelled = true;
     for (const [id, text] of Object.entries(LABELS[mode])) {
       const b = this.buttons[id];
+      if (!b) continue;
       b.textContent = text; b.classList.toggle('hidden', !text || EXTRA.includes(id) && !settings.extraButtons);
     }
   }
@@ -106,7 +110,7 @@ export class Controls {
     addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this.keys.add(e.code);
-      if (map[e.code] && this.active) { e.preventDefault(); this.press(map[e.code], e.code); }
+      if (map[e.code] && this.active && this.keyboard) { e.preventDefault(); this.press(map[e.code], e.code); }
     });
     addEventListener('keyup', (e) => { this.keys.delete(e.code); if (map[e.code]) this.release(map[e.code]); });
     addEventListener('blur', () => this.reset());
@@ -115,7 +119,7 @@ export class Controls {
     Object.assign(this.stick, { x: 0, y: 0, id: null });
     this.knob.style.transform = ''; this.base.classList.remove('on'); this.base.style.left = this.base.style.top = '';
   }
-  reset() { this.resetStick(); this.held = {}; this.queue = []; this.keys.clear(); for (const b of Object.values(this.buttons)) b.classList.remove('on'); }
+  reset() { this.resetStick(); this.held = {}; this.queue = []; this.keys.clear(); this.padStick = null; for (const b of Object.values(this.buttons)) b.classList.remove('on'); }
 
   press(name, id, y = 0) {
     // One finger per button, and no accidental double taps.
@@ -149,11 +153,20 @@ export class Controls {
     const kx = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
     const ky = (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0);
     if (kx || ky) { const n = Math.hypot(kx, ky); x = kx / n; y = ky / n; }
+    if (this.padStick) ({ x, y } = this.padStick);
     const charging = ['shoot', 'finesse', 'lob', 'pass', 'through'].find((n) => this.held[n] && this.held[n].mode !== 'defend' && this.held[n].mode !== 'keeper');
     const amount = charging ? clamp((performance.now() - this.held[charging].at) / 800, 0, 1) : 0;
     this.power.style.display = amount > 0.08 ? 'block' : 'none';
     this.power.firstElementChild.style.width = amount * 100 + '%';
     const actions = this.queue; this.queue = [];
     return { x, y, sprint: !!this.held.sprint, shield: this.mode === 'attack' && !!this.held.switch, press: this.mode === 'defend' && !!this.held.pass, actions };
+  }
+}
+
+/** Input for a second person on the same PC: the button rules above without any on-screen buttons. */
+export class PadInput extends Controls {
+  constructor() {
+    const stub = () => ({ style: {}, firstElementChild: { style: {} } });
+    super(null, stub);
   }
 }

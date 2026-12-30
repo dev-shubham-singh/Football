@@ -4,7 +4,7 @@ import { predict } from '../physics/ball.js';
 import { movePlayer, topSpeed } from '../players/player.js';
 import { doPass, doShot, doTackle, nearestOpp } from '../gameplay/actions.js';
 
-const skillOf = (m, team) => (m.userSide === team ? { reaction: 0.25, error: 1, pressers: 1, speed: 1, awareness: 0.75 } : m.diff);
+const skillOf = (m, team) => (m.isHuman(team) ? { reaction: 0.25, error: 1, pressers: 1, speed: 1, awareness: 0.75 } : m.diff);
 
 /** x of the second-last defender of `team`, expressed along the attacking direction of its opponent. */
 export function offsideLine(m, team) {
@@ -66,7 +66,7 @@ export function teamPlan(m) {
     }
 
     // Chase the loose ball or press the carrier.
-    const ctl = m.userSide === team ? m.controlled : null;
+    const ctl = m.controlledBy(team);
     if (!m.owner) {
       let best = null, bt = 1e9, bp = null;
       // The side that did not pass takes a moment to react.
@@ -86,7 +86,7 @@ export function teamPlan(m) {
     } else if (!holding && m.owner.slot.role !== 'GK') {
       const o = m.owner;
       const order = mates.filter((p) => p !== ctl).sort((a, c) => dist(a, o) - dist(c, o));
-      let n = sk.pressers + (m.pressing && m.userSide === team ? 1 : 0);
+      let n = sk.pressers + (m.seats[team]?.pressing ? 1 : 0);
       if (o.x * d < -30) n = Math.max(n, 2);
       for (let i = 0; i < Math.min(n, order.length); i++) {
         const p = order[i];
@@ -128,7 +128,7 @@ export function aiMove(m, p, dt) {
   p.speedNow = len(p.vx, p.vz);
   // Defensive challenges.
   const o = m.owner;
-  if (o && o.team !== p.team && p.role2 === 'press' && p.cool <= 0 && m.userSide !== p.team) {
+  if (o && o.team !== p.team && p.role2 === 'press' && p.cool <= 0 && !m.isHuman(p.team)) {
     const od = dist(p, o);
     if (od < 1.5 && Math.random() < dt * (0.5 + sk.awareness * 1.6)) doTackle(m, p, false);
     else if (od < 3.2 && od > 1.8 && o.sprint && Math.random() < dt * 0.12 * sk.awareness) doTackle(m, p, true);

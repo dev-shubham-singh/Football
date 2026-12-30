@@ -8,6 +8,7 @@ import { ROUNDS, newTournament, userTie } from '../gamemodes/tournament.js';
 import { POSITIONS, ATTRS, newCareer, startSeason, standings, seasonOver, upgrade, loadCareer, saveCareer } from '../gamemodes/career.js';
 import { CAMERAS } from '../camera/camera.js';
 import { canVibrate } from '../controls/touch.js';
+import { pads } from '../controls/gamepad.js';
 import { setVolumes, sound } from '../audio/audio.js';
 import { hex } from './hud.js';
 import { crest, icon, portrait } from './art.js';
@@ -53,12 +54,13 @@ export class Menus {
     const star = teamById(this.cfg.home), face = portrait(star, { skin: 2, hair: 0, style: 1 }, 10, 0.4);
     const level = 1 + Math.floor(load('played', 0) / 3);
     return `<div class="home"><div class="brand">${icon('ball')}<div><b>APEX<i>XI</i></b><span>F O O T B A L L</span></div></div>
-      <nav>${item('open:quick', 'ball', 'Quick Match', 'sel')}${item('open:career', 'career', 'Career Mode')}${item('open:tournament', 'cup', 'Tournament')}
+      <nav>${item('open:quick', 'ball', 'Quick Match', 'sel')}${item('open:career', 'career', 'Career Mode')}${item('open:multiplayer', 'user', 'Multiplayer')}${item('open:tournament', 'cup', 'Tournament')}
       ${item('open:training', 'cone', 'Training')}${item('open:shootout', 'goal', 'Penalty Shootout')}${item('open:settings', 'gear', 'Settings')}</nav>
       <div class="profile">${icon('user')}<div><b>${esc(settings.profile || 'Player')}</b><span>Level ${level}</span></div></div>
       ${face ? `<img class="hero" src="${face}" alt="">` : ''}</div>`;
   }
   open(view) {
+    if (view === 'multiplayer' && this.cfg.away === this.cfg.home) this.cfg.away = TEAMS.find((t) => t.id !== this.cfg.home).id;
     if ((view === 'career' || view === 'tournament') && !TEAMS.some((t) => t.id === this.cfg.home)) this.cfg.home = 'aur';
     if (view === 'quick') this.tab = this.tab || 'clubs';
     if (view === 'career') { this.cdata = loadCareer(); this.draft = { name: 'Alex Vega', role: 'ST', num: '10', teamId: this.cfg.home, skin: 2, hair: 0, style: 0 }; }
@@ -125,6 +127,23 @@ export class Menus {
   }
 
   // ---------- modes ----------
+  multiplayer() {
+    const n = pads().length;
+    const status = n >= 2 ? '2 controllers found: one each.' : n === 1 ? '1 controller found: player 1 uses the keyboard, player 2 the controller.' : 'No controller found yet. Plug in or pair an Xbox controller, then press any button on it.';
+    return this.page('Multiplayer', `<div class="versus">${this.teamCard('home', 'PLAYER 1')}<div class="vs">VS</div>${this.teamCard('away', 'PLAYER 2')}</div>
+      <h4>Two players on this PC</h4><p class="padstatus">${status}</p>
+      <div class="actions"><button class="primary" data-act="playLocal" ${n ? '' : 'disabled'}>Play on this PC</button></div>
+      <h4>Online, two devices</h4><p>You play the team shown as Player 1. The person who makes the room picks the stadium and match length.</p>
+      <div class="actions"><button class="primary" data-act="hostOnline">Create a room</button><input class="code" data-code maxlength="5" placeholder="CODE" autocapitalize="characters" autocomplete="off" spellcheck="false"><button data-act="joinOnline">Join room</button></div>
+      <h4>Match</h4>${this.matchOptions()}`);
+  }
+  playLocal() { this.app.startLocal(this.options()); }
+  hostOnline() { this.app.hostOnline(this.options()); }
+  joinOnline() {
+    const code = (this.root.querySelector('[data-code]')?.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length === 5) this.app.joinOnline(code, teamById(this.cfg.home));
+    else this.root.querySelector('[data-code]')?.focus();
+  }
   quick() {
     const tabs = [['clubs', 'CLUBS'], ['national', 'NATIONAL'], ['custom', 'CUSTOM']].map(([v, t]) => `<button class="${this.tab === v ? 'sel' : ''}" data-act="teamTab:${v}">${t}</button>`).join('');
     const side = (key) => {
@@ -235,6 +254,7 @@ export class Menus {
       <div class="opt"><label>Extra buttons (Lob, Finesse, Shield)</label><input type="checkbox" data-set="extraButtons" ${settings.extraButtons ? 'checked' : ''}></div>
       <div class="opt"><label>Vibration</label><input type="checkbox" data-set="vibration" ${settings.vibration ? 'checked' : ''} ${canVibrate() ? '' : 'disabled'}>${canVibrate() ? '' : '<small>This browser does not support vibration (iPhone Safari included).</small>'}</div>
       <h4>How to play</h4><p>Left thumb: move. SPRINT: run. Tap PASS, THROUGH or SHOOT; hold longer for more power. Swipe up from PASS for a lob, and up from SHOOT for a curled finesse shot. Without the ball: TACKLE (swipe up to slide), hold PRESS for a second defender, SWITCH player.</p>
-      <p>Keyboard: WASD or arrows, Shift sprint, J pass, I through, K shoot, L lob, U finesse, Space switch.</p>`);
+      <p>Keyboard: WASD or arrows, Shift sprint, J pass, I through, K shoot, L lob, U finesse, Space shield. Defending: J press, K tackle, L slide, I switch. F full screen, Esc pause.</p>
+      <h4>Xbox controller</h4><p>Left stick move, RT sprint, A pass, B shoot, X lob, Y through ball, RB curled shot, LT shield. Defending: A press, B tackle, X slide, Y or LB switch. Menu button pauses, View button toggles full screen.</p>`);
   }
 }

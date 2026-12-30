@@ -9,7 +9,7 @@ export class CameraRig {
   update(m, dt, aspect) {
     const b = m.ball;
     let tx, ty = 0.5, tz, px, py, pz, fov = 30, rate = 3.2;
-    const dirUser = m.dir[m.userSide ?? 0];
+    const dirUser = m.dir[m.local];
     const lead = clamp(b.vx * 0.35, -7, 7);
     const nearGoal = clamp((Math.abs(b.x) - 28) / 18, 0, 1);
     const set = m.phase === 'restart' && ['penalty', 'freekick'].includes(m.restart.type) ? m.restart : null;
@@ -37,7 +37,7 @@ export class CameraRig {
       // Wider in build-up, tighter near goal.
       const dist = (close ? 20 : 25) * (1 - nearGoal * 0.08);
       tx = clamp(b.x + lead, -43, 43); tz = clamp(b.z * 0.72, -22, 24);
-      const c = m.controlled;
+      const c = this.shared ? null : m.controlledBy(m.local);
       if (c && len(c.x - b.x, c.z - b.z) < 30) tx = tx * 0.82 + c.x * 0.18;
       px = tx * 0.94; pz = tz + dist; py = dist * (close ? 0.34 : 0.35); tz -= 4;
     }
