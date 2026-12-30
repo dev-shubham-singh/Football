@@ -1,31 +1,35 @@
-import * as THREE from '../../vendor/three.module.min.js';
 import { RESTART_LABEL } from '../gameplay/rules.js';
 import { PITCH } from '../core/config.js';
+import { crest } from './art.js';
 
 export const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 
 export class Hud {
   constructor(root) {
     root.innerHTML = `
-      <div class="score"><span class="chip c0"></span><b class="t0"></b><strong class="num"></strong><b class="t1"></b><span class="chip c1"></span><time></time></div>
+      <div class="score"><b class="t0"></b><strong class="num"></strong><b class="t1"></b><time></time></div>
+      <div class="card"><span class="emblem"></span><div><b></b><i><u></u></i></div></div>
+      <div class="live">APEX XI<small>LIVE</small></div>
       <div class="objective"></div>
-      <div class="tag"><span></span><i><u></u></i></div>
       <div class="banner"></div>
       <div class="big"><b></b><small></small></div>
       <canvas class="radar" width="168" height="110"></canvas>
       <button class="pause" aria-label="Pause">II</button>`;
     this.root = root;
     const q = (s) => root.querySelector(s);
-    this.el = { score: q('.score'), t0: q('.t0'), t1: q('.t1'), num: q('.num'), time: q('time'), tag: q('.tag'), name: q('.tag span'), stamina: q('.tag u'), banner: q('.banner'), big: q('.big'), objective: q('.objective') };
+    this.el = { score: q('.score'), t0: q('.t0'), t1: q('.t1'), num: q('.num'), time: q('time'), card: q('.card'), badge: q('.card .emblem'), name: q('.card b'), stamina: q('.card u'), live: q('.live'), banner: q('.banner'), big: q('.big'), objective: q('.objective') };
     this.radar = q('.radar').getContext('2d');
-    this.v = new THREE.Vector3();
     this.bannerT = 0; this.bigT = 0;
   }
   setup(match, kind) {
     const [a, b] = match.teams;
     this.el.t0.textContent = a.short; this.el.t1.textContent = b.short;
-    this.root.querySelector('.c0').style.background = hex(a.primary);
-    this.root.querySelector('.c1').style.background = hex(b.primary);
+    for (const [el, t] of [[this.el.t0, a], [this.el.t1, b]]) {
+      el.style.background = hex(t.primary);
+      const c = t.primary, light = ((c >> 16) * 0.3 + ((c >> 8) & 255) * 0.6 + (c & 255) * 0.1) > 150;
+      el.style.color = light ? '#10132a' : '#fff';
+    }
+    this.el.badge.innerHTML = crest(a);
     this.el.score.style.display = kind === 'training' ? 'none' : 'flex';
     this.el.objective.textContent = '';
     this.el.banner.classList.remove('on'); this.el.big.classList.remove('on');
@@ -45,7 +49,7 @@ export class Hud {
     else if (e.type === 'sub') this.banner('SUBSTITUTION', 1.5);
   }
 
-  update(m, dt, camera, width, height, extra) {
+  update(m, dt, extra) {
     if ((this.bannerT -= dt) <= 0) this.el.banner.classList.remove('on');
     if ((this.bigT -= dt) <= 0) this.el.big.classList.remove('on');
     this.el.num.textContent = `${m.score[0]} - ${m.score[1]}`;
@@ -55,13 +59,12 @@ export class Hud {
     const c = m.controlled;
     const behind = m.mode === 'shootout' || (m.phase === 'restart' && ['penalty', 'freekick'].includes(m.restart.type));
     this.radar.canvas.style.display = behind ? 'none' : 'block';
-    if (c && !c.off && m.phase !== 'goal' && !behind) {
-      this.v.set(c.x, 2.75, c.z).project(camera);
-      this.el.tag.style.display = 'block';
-      this.el.tag.style.transform = `translate(-50%, -100%) translate(${(this.v.x + 1) / 2 * width}px, ${(1 - this.v.y) / 2 * height}px)`;
-      this.el.name.textContent = `${c.num} ${c.name.split(' ').pop()}`;
-      this.el.stamina.style.width = c.stamina * 100 + '%';
-    } else this.el.tag.style.display = 'none';
+    const closeUp = m.phase === 'goal' && (m.mode === 'match' || m.mode === 'practice');
+    this.el.live.style.display = closeUp ? 'block' : 'none';
+    document.body.classList.toggle('closeup', closeUp);
+    if (closeUp) this.radar.canvas.style.display = 'none';
+    this.el.card.style.display = c && !c.off && !closeUp ? 'flex' : 'none';
+    if (c) { this.el.name.textContent = `${c.num}  ${c.name.split(' ').pop().toUpperCase()}`; this.el.stamina.style.width = c.stamina * 100 + '%'; }
     const g = this.radar, W = 168, H = 110;
     g.clearRect(0, 0, W, H);
     g.strokeStyle = 'rgba(255,255,255,.35)'; g.strokeRect(4, 4, W - 8, H - 8);

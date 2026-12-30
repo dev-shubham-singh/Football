@@ -69,7 +69,9 @@ export function teamPlan(m) {
     const ctl = m.userSide === team ? m.controlled : null;
     if (!m.owner) {
       let best = null, bt = 1e9, bp = null;
-      for (const p of mates) {
+      // The side that did not pass takes a moment to react.
+      const late = m.intended && m.intended.team !== team && m.clockReal - m.kickAt < 0.45;
+      for (const p of late ? [] : mates) {
         const speed = topSpeed(p, true) * 0.82;
         const s = path.find((q) => q.y < 1.6 && len(q.x - p.x, q.z - p.z) < speed * q.t + 0.5) || path[path.length - 1];
         const t = s.t + len(s.x - p.x, s.z - p.z) / speed * 0.2;

@@ -4,7 +4,7 @@ import { mulberry32 } from '../core/math.js';
 import { createCrowdBlock, crowdMaterial } from './crowd.js';
 
 export const STADIUMS = [
-  { id: 'meridian', name: 'Meridian Arena', info: 'Three tiers · 62,000', tiers: 3, seat: 0x2f6fd6, frame: 0xe4e9f4, roof: true, accent: '#35e0c2' },
+  { id: 'meridian', name: 'Meridian Arena', info: 'Three tiers · 62,000', tiers: 3, seat: 0x34406a, frame: 0xaab2c8, roof: true, accent: '#35e0c2' },
   { id: 'harbour', name: 'Harbour Ground', info: 'Two tiers · 38,000', tiers: 2, seat: 0xe0485a, frame: 0xf2ead8, roof: true, accent: '#ffcf33' },
   { id: 'highfield', name: 'Highfield Park', info: 'Open bowl · 24,000', tiers: 2, seat: 0x23a873, frame: 0xdbe6e2, roof: false, accent: '#ff5d8f' },
 ];
@@ -13,8 +13,6 @@ export const TIMES = {
   evening: { sky: ['#6a7fe0', '#ffc28a'], hemi: [0xfff0e6, 0x7fa060, 2.1], sun: [0xffcf94, 2.3, [-60, 40, 40]], crowd: 1.12, glow: 0.35 },
   night:   { sky: ['#101d55', '#3d5bb0'], hemi: [0xe8f0ff, 0x6c9a58, 2.2], sun: [0xffffff, 2.3, [20, 60, 30]], crowd: 1.05, glow: 1 },
 };
-const ADS = ['NOVA COLA', 'ORBITAL AIR', 'KESTREL BANK', 'ZEPHYR SPORT', 'LUMEN MOBILE', 'PIXEL PIZZA', 'TIDAL ENERGY', 'ATLAS MOTORS'];
-
 export function skyTexture(time) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 256;
   const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, 256);
@@ -29,13 +27,17 @@ export function skyTexture(time) {
 }
 
 function adTexture(accent) {
-  const c = document.createElement('canvas'); c.width = 2048; c.height = 64;
-  const g = c.getContext('2d'), w = 2048 / ADS.length;
-  ADS.forEach((name, i) => {
-    g.fillStyle = i % 2 ? '#0b1020' : accent; g.fillRect(i * w, 0, w, 64);
-    g.fillStyle = i % 2 ? accent : '#0b1020'; g.font = 'italic 900 30px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(name, i * w + w / 2, 34, w - 16);
-  });
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0a0d24'; g.fillRect(0, 0, 1024, 64);
+  g.fillStyle = accent; g.fillRect(0, 60, 1024, 4);
+  g.textBaseline = 'middle';
+  for (let i = 0; i < 4; i++) {
+    const x = i * 256 + 36;
+    g.strokeStyle = '#fff'; g.lineWidth = 4; g.beginPath(); g.arc(x + 18, 31, 15, 0, 7); g.stroke();
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(x + 18, 31, 6, 0, 7); g.fill();
+    g.font = 'italic 900 34px Arial'; g.fillText('APEX XI', x + 44, 33, 160);
+  }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 4;
   return t;
 }
@@ -113,7 +115,7 @@ export function createStadium(def, time, quality, colours) {
   const adTex = adTexture(def.accent);
   const boards = [];
   const board = (len, x, z, ry, key) => {
-    const t = adTex.clone(); t.repeat.set(len / 52, 1); t.needsUpdate = true;
+    const t = adTex.clone(); t.repeat.set(len / 40, 1); t.needsUpdate = true;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.95), new THREE.MeshBasicMaterial({ map: t }));
     mesh.position.set(x, 0.55, z); mesh.rotation.y = ry; mesh.userData.key = key;
     boards.push(mesh); group.add(mesh);

@@ -31,9 +31,11 @@ Opening `index.html` directly from disk will not work, because browsers block mo
 | PASS | J | Pass (hold: firmer) | Press (hold) |
 | THROUGH | I | Through ball | |
 | SHOOT | K | Shot (hold: power) | Tackle |
-| LOB | L | Lob / long ball | Slide tackle |
+| Swipe up on PASS (or LOB button) | L | Lob / long ball | Slide tackle |
 | FINESSE | U | Curled shot | |
 | SHIELD / SWITCH | Space | Shield (hold) | Switch player |
+
+Lob, finesse and shield buttons are off by default; turn on "Extra buttons" in Settings. Swipe up on SHOOT for a finesse shot, and on TACKLE to slide.
 
 Penalties: aim with the stick. As keeper, push the stick to the side you want to dive before the kick.
 

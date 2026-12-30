@@ -1,4 +1,4 @@
-import { clamp, len, dist, damp } from '../core/math.js';
+import { clamp, len, dist, damp, angleDiff } from '../core/math.js';
 import { PITCH, DIFFICULTIES } from '../core/config.js';
 import { makeBall, stepBall, R } from '../physics/ball.js';
 import { createPlayer, movePlayer, integrate, separate, setState } from '../players/player.js';
@@ -11,6 +11,7 @@ import { teamPlan, aiMove, aiCarrier } from '../ai/teamai.js';
 import { keeperThink, keeperSave } from '../ai/keeper.js';
 
 const newStats = () => ({ shots: 0, onTarget: 0, passes: 0, tackles: 0, fouls: 0, corners: 0, offsides: 0, yellows: 0, reds: 0, saves: 0, possession: 0 });
+const KICK_REACH = 1.6;   // a leg can stretch to strike a ball this far off
 const EMPTY = { x: 0, z: 0, sprint: false, shield: false, press: false, actions: [] };
 
 export class Match {
@@ -209,7 +210,10 @@ export class Match {
     for (const p of this.players) {
       if (p.off || p.cool > 0 || p.state === 'down' || p.state === 'stumble' || p.state === 'celebrate' || p.slot.role === 'GK' && this.inBox(p.team, p.x, p.z)) continue;
       const d = len(b.x - p.x, b.z - p.z);
-      if (d < bd) { bd = d; best = p; }
+      // Defenders must be right in the path to cut out a pass; the receiver has a longer reach.
+      const passing = this.intended && this.passer && p !== this.intended;
+      const reach = passing && p.team !== this.intended.team ? (this.clockReal - this.kickAt < 0.45 ? 0.38 : 0.55) : 0.85;
+      if (d < reach && d < bd || p === this.intended && d < 1.15) { bd = p === this.intended ? Math.min(d, 0.5) : d; best = p; }
     }
     if (!best) return false;
     const p = best, h = 1.85 * p.look.height;
@@ -270,6 +274,14 @@ export class Match {
     this.input = input;
     let { x, z } = input;
     const mine = this.owner === p;
+    // A stick still pushed the way the pass was played must not steer the receiver away:
+    // he meets the ball himself until the stick is released or deliberately moved.
+    const L = this.passLatch;
+    if (L) {
+      const held = len(x, z) > 0.15 && Math.abs(angleDiff(Math.atan2(z, x), L.a)) < 0.9;
+      if (!held || mine || (this.owner && this.owner !== p) || (L.t -= dt) <= 0) this.passLatch = null;
+      else if (this.intended === p) x = z = 0;
+    }
     if (p.state === 'run') {
       // Assist: run onto an incoming pass when the stick is idle.
       if (len(x, z) < 0.15 && !this.owner && this.intended === p) {
@@ -291,7 +303,7 @@ export class Match {
           const behind = x * rx + z * rz < 0 || this.queued;
           const k = behind && d > PLAY_RADIUS * 0.9 ? 1 : clamp((d - 1.1) / 0.9, 0, 0.85);
           x = x * (1 - k) + (rx / d) * m * k; z = z * (1 - k) + (rz / d) * m * k;
-        } else if (d > PLAY_RADIUS * 0.9 && m <= 0.08) { x = rx / d * 0.3; z = rz / d * 0.3; }
+        } else if (d > PLAY_RADIUS * 0.9 && m <= 0.08) { const pace = this.queued ? 1 : 0.3; x = rx / d * pace; z = rz / d * pace; }
       } else if (o && o.team !== p.team && !input.sprint && dist(p, o) < 7) opts.faceAt = Math.atan2(b.z - p.z, b.x - p.x);
       else if (!o && this.intended === p && dist(p, b) < 6) opts.faceAt = Math.atan2(b.z - p.z, b.x - p.x);
       movePlayer(p, x, z, input.sprint, dt, 1, opts);
@@ -311,26 +323,29 @@ export class Match {
     if (this.queued) {
       this.queued.t -= dt;
       if (this.owner !== p || this.queued.p !== p || this.queued.t <= 0) this.queued = null;
-      else if (dist(p, this.ball) < PLAY_RADIUS) { const q = this.queued; this.queued = null; this.userKick(p, q.a, q.input); }
+      else if (dist(p, this.ball) < KICK_REACH) { const q = this.queued; this.queued = null; this.userKick(p, q.a, q.input); }
     }
     // First-time kicks: buttons pressed just before the ball arrives.
     if (this.buffer) {
       this.buffer.t -= dt;
-      if (this.owner === p && dist(p, this.ball) < PLAY_RADIUS || !this.owner && dist(p, this.ball) < 1.1 && this.ball.y < 2.2) { this.userKick(p, this.buffer.a, input, true); this.buffer = null; }
+      if (this.owner === p && dist(p, this.ball) < KICK_REACH || !this.owner && dist(p, this.ball) < 1.1 && this.ball.y < 2.2) { this.userKick(p, this.buffer.a, input, true); this.buffer = null; }
       else if (this.buffer.t <= 0) this.buffer = null;
     }
   }
 
   userKick(p, a, input, firstTime = false) {
     const x = input.x, z = input.z;
-    if (this.owner === p && dist(p, this.ball) >= PLAY_RADIUS) {
-      this.queued = { p, a, input: { x, z }, t: 0.8 };
+    if (this.owner === p && dist(p, this.ball) >= KICK_REACH) {
+      this.queued = { p, a, input: { x, z }, t: 1.2 };
       return;
     }
     const err = firstTime ? 1.4 : 1;
     if (a.type === 'shoot') doShot(this, p, z, a.power, false, err);
     else if (a.type === 'finesse') doShot(this, p, z, a.power, true, err);
-    else doPass(this, p, a.type, x, z, a.power, null, err);
+    else {
+      const t = doPass(this, p, a.type, x, z, a.power, null, err);
+      if (t && len(x, z) > 0.15) this.passLatch = { a: Math.atan2(z, x), t: 3.5 };
+    }
   }
 
   switchPlayer(input) {

@@ -14,13 +14,14 @@ with sync_playwright() as p:
     shot = lambda n: pg.screenshot(path=f'/tmp/shot-{n}.png')
     pg.wait_for_timeout(1500); shot('menu')
     pg.click('[data-act="open:quick"]'); shot('quick')
+    pg.click('[data-act="teamTab:national"]'); shot('national'); pg.click('[data-act="teamTab:custom"]'); shot('custom'); pg.click('[data-act="teamTab:clubs"]')
     pg.click('[data-act="go:squad"]'); shot('squad')
     pg.click('[data-act="back"]')
-    pg.click('footer [data-act="play"]')
+    pg.click('.actions [data-act="play"]')
     pg.wait_for_timeout(5000); shot('match')
     # Multitouch: hold the stick and sprint together, then tap pass.
     cdp = ctx.new_cdp_session(pg)
-    box = pg.locator('.sprint').bounding_box()
+    box = pg.locator('[data-b=sprint]').bounding_box()
     stick = {'x': 130, 'y': 290, 'id': 1}
     spr = {'x': box['x'] + 20, 'y': box['y'] + 20, 'id': 2}
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [stick]})
@@ -31,6 +32,8 @@ with sync_playwright() as p:
     assert state['x'] > 0.8 and state['sprint'], f'multitouch failed: {state}'
     cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
     pg.tap('[data-b="pass"]'); pg.wait_for_timeout(1500); shot('play')
+    pg.evaluate('(()=>{const g=window.game,m=g.session.match; m.lastTouch=m.players[9]; m.phase="goal"; m.pending={type:"kickoff",team:1,t:60};})()'); pg.wait_for_timeout(1500); shot('goal')
+    pg.evaluate('(()=>{window.game.session.match.phase="play";})()')
     pg.click('.pause'); shot('pause'); pg.click('text=Quit')
     pg.click('[data-act="open:shootout"]'); pg.click('[data-act="startShootout"]'); pg.wait_for_timeout(2500); shot('pens')
     pg.click('.pause'); pg.click('text=Quit')
@@ -45,7 +48,7 @@ with sync_playwright() as p:
     pg.click('[data-act="back"]')
     pg.click('[data-act="open:career"]'); shot('create'); pg.click('[data-act="createCareer"]'); shot('career'); pg.click('[data-act="playCareer"]'); pg.wait_for_timeout(4000); shot('career-match')
     pg.click('.pause'); pg.click('text=Quit')
-    pg.click('[data-act="open:practice"]'); pg.click('[data-act="startPractice"]'); pg.wait_for_timeout(2000)
+    pg.click('[data-act="open:training"]'); pg.click('[data-act="open:practice"]'); pg.click('[data-act="startPractice"]'); pg.wait_for_timeout(2000)
     pg.click('.pause'); pg.click('text=Substitutes'); pg.locator('footer button').nth(9).click(); pg.locator('footer button').nth(6).click(); pg.click('text=Resume'); pg.wait_for_timeout(500)
     pg.set_viewport_size({'width': 393, 'height': 852}); pg.wait_for_timeout(600); shot('portrait')
     pg.click('#rotate button'); pg.wait_for_timeout(800); shot('portrait-menu')
@@ -57,7 +60,7 @@ with sync_playwright() as p:
         if(m.phase==='half'){m.secondHalf(); g.resume();} }
       return [m.phase, m.score.join('-')]})()"""
     pg.set_viewport_size({'width': 852, 'height': 393})
-    pg.click('[data-act="play"]'); pg.wait_for_timeout(500)
+    pg.click('[data-act="open:quick"]'); pg.click('.actions [data-act="play"]'); pg.wait_for_timeout(500)
     print('full match', pg.evaluate(drive)); pg.wait_for_timeout(1800); shot('fulltime'); pg.click('text=Main menu')
     pg.click('[data-act="open:shootout"]'); pg.click('[data-act="startShootout"]'); pg.wait_for_timeout(300)
     print('shootout', pg.evaluate(drive)); pg.wait_for_timeout(1800); shot('shootout-end'); pg.click('text=Main menu')
@@ -71,7 +74,7 @@ with sync_playwright() as p:
         pg.click('[data-act="back"]') if pg.locator('[data-act="back"]').count() else None
         pg.click('[data-act="open:settings"]'); pg.click(f'[data-act="{key}:{value}"]'); pg.wait_for_timeout(1500)
         pg.wait_for_selector('#loading.done', state='attached', timeout=60000)
-        pg.click('[data-act="play"]'); pg.wait_for_timeout(5000); shot('q-' + value)
+        (pg.click('[data-act="back"]') if pg.locator('[data-act="back"]').count() else None); pg.click('[data-act="open:quick"]'); pg.click('.actions [data-act="play"]'); pg.wait_for_timeout(5000); shot('q-' + value)
         print(value, pg.evaluate('(()=>{const i=window.game.view.renderer.info.render; return [i.calls,i.triangles]})()'))
         pg.click('.pause'); pg.click('text=Quit')
     b.close()

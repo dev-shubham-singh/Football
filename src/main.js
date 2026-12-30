@@ -24,7 +24,7 @@ class App {
     this.menus = new Menus($('ui'), this);
     this.session = null; this.paused = false; this.acc = 0; this.last = performance.now();
     this.hud.root.querySelector('.pause').addEventListener('click', () => this.pause());
-    addEventListener('resize', () => this.onResize());
+    addEventListener('resize', () => { this.onResize(); this.controls.layout(); });
     addEventListener('orientationchange', () => setTimeout(() => this.onResize(), 250));
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.pause(); suspendAudio(true); } else suspendAudio(false); this.last = performance.now(); });
     addEventListener('keydown', (e) => { if (e.code === 'Escape' && this.session) this.paused ? this.resume() : this.pause(); });
@@ -106,7 +106,7 @@ class App {
   replay() { const l = this.last_; if (l.type === 'startDrill') this.startDrill(l.key, l.opts); else this[l.type](l.opts); }
 
   applySettings(key) {
-    if (key === 'opacity' || key === 'size') this.controls.layout();
+    if (key === 'opacity' || key === 'size' || key === 'extraButtons') this.controls.layout();
     if (key === 'camera') this.view.rig.mode = settings.camera;
     if (key === 'quality' || key === 'time') {
       // Antialiasing is fixed when the WebGL context is created, so a quality change reloads.
@@ -158,7 +158,7 @@ class App {
   }
   quit() {
     this.session = null; this.paused = false; this.view.trophy = null; this.view.target = null;
-    this.playing(false); this.attract(); setMusic(true); setCrowd(0.05); this.menus.home();
+    this.playing(false); document.body.classList.remove('closeup'); this.attract(); setMusic(true); setCrowd(0.05); this.menus.home();
   }
 
   halfTime() {
@@ -169,7 +169,7 @@ class App {
 
   fullTime() {
     const s = this.session, m = s.match;
-    this.finished = true; this.paused = true; this.controls.reset();
+    this.finished = true; this.paused = true; this.controls.reset(); save('played', load('played', 0) + 1);
     const again = [['Main menu', () => this.quit()]];
     if (s.shootout) {
       if (s.then) return this.finishCompetitive(s.then.match, m.score);
@@ -245,7 +245,7 @@ class App {
     if (s.drill) extra = s.drill.key === 'dribbling' ? `Gates ${s.drill.score}/${s.drill.gates.length} · ${s.drill.time.toFixed(1)} s` : `${s.drill.def.name}: ${s.drill.score} scored · ${s.drill.tries}/${s.drill.def.attempts}`;
     if (s.shootout) extra = [0, 1].map((t) => `${m.teams[t].short} ${s.shootout.kicks[t].map((k) => (k ? '●' : '✕')).join('')}`).join('   ');
     if (this.controls.mode === 'keeper') extra += '  ·  Push the stick to the side you want to dive';
-    this.hud.update(m, run ? dt : 0, this.view.camera, this.canvas.clientWidth, this.canvas.clientHeight, extra);
+    this.hud.update(m, run ? dt : 0, extra);
   }
   updateControlMode(m) {
     let mode = 'defend';

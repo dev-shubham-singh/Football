@@ -16,10 +16,10 @@ export function createPitch(quality) {
   const s = quality === 'low' ? 9 : quality === 'medium' ? 16 : 19; // pixels per metre
   const c = document.createElement('canvas'); c.width = Math.round(W * s); c.height = Math.round(H * s);
   const g = c.getContext('2d'), rnd = mulberry32(7);
-  g.fillStyle = '#63c443'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#4ea838'; g.fillRect(0, 0, c.width, c.height);
   const stripe = PITCH.L / 18;
   for (let i = -3; i < 22; i++) {
-    g.fillStyle = i % 2 ? '#74d14d' : '#5fbd3f';
+    g.fillStyle = i % 2 ? '#59b63f' : '#479d33';
     g.fillRect((MX + i * stripe) * s, 0, stripe * s + 1, c.height);
   }
   // Grass grain and worn patches.

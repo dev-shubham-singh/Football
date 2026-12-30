@@ -87,6 +87,11 @@ export class View {
     this.playerMat = q === 'low' ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0 });
     this.clash = clash;
     this.figures = match.players.map((p) => this.makeFigure(p));
+    // A referee who follows play. He is scenery and never touches the ball.
+    const ref = createFootballer({ skin: 2, hair: 1, style: 1, height: 1 }, { shirt: 0xf5e11c, shorts: 0x16161c, socks: 0x16161c, trim: 0x16161c, boots: 0x101014 }, 0, this.playerMat);
+    ref.bones.chest.children.filter((c) => c.isMesh).forEach((c) => (c.visible = false));
+    scene.add(ref.root);
+    this.ref = { model: ref, anim: new Animator(ref, 0.4), p: { id: 30, x: -8, z: -9, vx: 0, vz: 0, face: 0, state: 'run', t: 0, anim: 0, look: { height: 1 }, slot: { role: 'CM' } } };
 
     // Blob shadows for all players and the ball share one draw call.
     const sc = document.createElement('canvas'); sc.width = sc.height = 64;
@@ -104,7 +109,7 @@ export class View {
       const m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false }));
       m.position.y = 0.03; scene.add(m); return m;
     };
-    this.ring = ring(0x37f0ff, 0.55, 0.72);
+    this.ring = ring(0x4dff6a, 0.55, 0.68);
     this.arrow = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.34, 4).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0x37f0ff }));
     this.targetRing = ring(0xffd23f, 0.9, 1.25);
     this.aim = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 0.18).rotateX(-Math.PI / 2).translate(2.4, 0, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }));
@@ -196,6 +201,30 @@ export class View {
       const d = p.off ? 0 : p.state === 'dive' || p.state === 'slide' ? 1.7 : 1.05;
       this.blobs.setMatrixAt(i, mat.compose(v.set(p.x, 0.015, p.z), q, s.set(d, 1, d)));
     });
+    const closeUp = m.phase === 'goal' && !orbit && (m.mode === 'match' || m.mode === 'practice');
+    const scorer = closeUp ? m.players.indexOf(m.lastTouch) : -1;
+    if (scorer >= 0) {
+      // The scorer turns to the camera with arms spread; nobody blocks the shot.
+      m.players.forEach((p, i) => {
+        const f = this.figures[i];
+        if (i !== scorer && Math.abs(p.x - m.lastTouch.x) < 2.5 && p.z > m.lastTouch.z - 1 && p.z < m.lastTouch.z + 7) f.model.root.visible = false;
+      });
+      const p = m.players[scorer], f = this.figures[scorer];
+      f.model.root.rotation.y = -Math.PI / 2 - 0.15;
+      f.anim.update({ ...p, state: 'celebrate', id: 1, vx: 0, vz: 0 }, step);
+      f.model.bones.spine.rotation.z += 0.12; f.model.bones.neck.rotation.z += 0.2;
+    }
+    const r = this.ref, rp = r.p;
+    r.model.root.visible = !closeUp && (m.mode === 'match' || m.mode === 'practice');
+    if (r.model.root.visible && step) {
+      const dx = m.ball.x - 7 * m.dir[0] - rp.x, dz = m.ball.z * 0.6 - 7 - rp.z, d = Math.hypot(dx, dz);
+      const v2 = d > 1.5 ? Math.min(4.5, d * 0.8) : 0, ease = damp(4, step);
+      rp.vx += ((d ? dx / d * v2 : 0) - rp.vx) * ease; rp.vz += ((d ? dz / d * v2 : 0) - rp.vz) * ease;
+      rp.x += rp.vx * step; rp.z += rp.vz * step;
+      rp.face = v2 > 0.5 ? Math.atan2(rp.vz, rp.vx) : Math.atan2(m.ball.z - rp.z, m.ball.x - rp.x);
+      r.model.root.position.set(rp.x, 0, rp.z); r.model.root.rotation.y = -rp.face;
+      r.anim.update(rp, step);
+    }
     const b = m.ball, bs = Math.max(0.15, 0.55 - b.y * 0.08);
     this.blobs.setMatrixAt(22, mat.compose(v.set(b.x, 0.02, b.z), q, s.set(bs, 1, bs)));
     this.blobs.instanceMatrix.needsUpdate = true;

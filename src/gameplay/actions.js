@@ -31,7 +31,7 @@ export function pickTarget(m, p, dx, dz, kind, power = 0) {
     }
     // Direction dominates; distance, lane and marking separate similar options.
     let s = -ang * ang * (aimed ? 70 : 25) - ang * 15 - Math.abs(d - want) * 0.55 + space * 0.9;
-    if (kind !== 'lob') s += Math.min(lane, 3.5) * 5;
+    if (kind !== 'lob') s += Math.min(lane, 3.5) * 9 - (lane < 1 ? 22 : 0);
     if (kind === 'through') s += (q.x - p.x) * fwd * 0.9;
     if (q.slot.role === 'GK') s -= 30;
     if (s > bs) { bs = s; best = q; }
@@ -82,13 +82,13 @@ export function doPass(m, p, type, dx, dz, power = 0, target = null, err = 1) {
   const weak = twist > 2 ? 0.9 : 1;
   m.offsideCheck(p);
   m.stats[p.team].passes++; p.stat.passes++;
-  m.passer = p; m.intended = t;
+  m.passer = p; m.intended = t; m.kickAt = m.clockReal;
   if (type === 'lob') {
     const elev = d < 25 ? 0.7 : d < 40 ? 0.56 : 0.48, v = loftSpeedFor(d, elev) * weak;
     release(m, p, Math.cos(a) * v * Math.cos(elev), v * Math.sin(elev), Math.sin(a) * v * Math.cos(elev), 0, 'lob');
   } else {
-    const arrive = type === 'through' ? 4 + power * 2 : driven ? 10 + power * 5 : 6.5 + power * 4;
-    const v = clamp(rollSpeedFor(d, arrive), 9, driven ? 28 : 24) * weak;
+    const arrive = type === 'through' ? 5 + power * 2 : driven ? 11 + power * 5 : 9 + power * 4;
+    const v = clamp(rollSpeedFor(d, arrive), 11, driven ? 28 : 24) * weak;
     release(m, p, Math.cos(a) * v, 0, Math.sin(a) * v, 0, driven ? 'driven' : type);
   }
   if (t && m.userSide === p.team && !m.locked) m.setControlled(t);

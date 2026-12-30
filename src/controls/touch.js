@@ -5,15 +5,18 @@ export const canVibrate = () => typeof navigator.vibrate === 'function';
 export function buzz(ms) { if (settings.vibration && canVibrate()) navigator.vibrate(ms); }
 
 const DEAD = 0.14;
+// id, centre from the right edge, centre from the bottom, diameter: all in button units (76px at default size).
 const BUTTONS = [
-  // id, column offset, row offset (in button units from the bottom right)
-  ['shoot', 0.05, 0.05, 1.35], ['pass', 1.5, 0, 1.15], ['lob', 0.1, 1.5, 1], ['through', 1.3, 1.25, 1], ['finesse', 2.75, 0.35, 0.95], ['switch', 2.45, 1.55, 0.85],
+  ['shoot', 0.87, 2.21, 1.04], ['through', 1.97, 1.84, 1.02], ['pass', 2.29, 0.68, 1.04], ['sprint', 0.84, 0.86, 1.36],
+  ['lob', 0.62, 3.32, 0.78], ['finesse', 2.0, 3.05, 0.78], ['switch', 3.2, 1.75, 0.78],
 ];
+const EXTRA = ['lob', 'finesse', 'switch'];
+const SWIPE = 26;   // pixels of upward travel that turn PASS into a lob, SHOOT into a finesse shot
 const LABELS = {
-  attack:  { shoot: 'SHOOT', pass: 'PASS', lob: 'LOB', through: 'THROUGH', finesse: 'FINESSE', switch: 'SHIELD' },
-  defend:  { shoot: 'TACKLE', pass: 'PRESS', lob: 'SLIDE', through: '', finesse: '', switch: 'SWITCH' },
-  setpiece: { shoot: 'SHOOT', pass: 'PASS', lob: 'LOB', through: '', finesse: 'CURL', switch: '' },
-  keeper:  { shoot: '', pass: '', lob: '', through: '', finesse: '', switch: '' },
+  attack:  { shoot: 'SHOOT', pass: 'PASS', lob: 'LOB', through: 'THROUGH', finesse: 'FINESSE', switch: 'SHIELD', sprint: 'SPRINT' },
+  defend:  { shoot: 'TACKLE', pass: 'PRESS', lob: 'SLIDE', through: 'SWITCH', finesse: '', switch: '', sprint: 'SPRINT' },
+  setpiece: { shoot: 'SHOOT', pass: 'PASS', lob: 'LOB', through: '', finesse: 'CURL', switch: '', sprint: 'SPRINT' },
+  keeper:  { shoot: '', pass: '', lob: '', through: '', finesse: '', switch: '', sprint: '' },
 };
 
 /** Virtual joystick plus action buttons, with keyboard fallback for desktop testing. */
@@ -27,7 +30,7 @@ export class Controls {
     this.mode = 'attack';
     this.sprintHeld = false;
     root.innerHTML = `<div class="stick-zone"><div class="stick"><div class="knob"></div></div></div>
-      <button class="btn sprint" data-b="sprint">SPRINT</button><div class="pad">${BUTTONS.map(([id]) => `<button class="btn" data-b="${id}"></button>`).join('')}</div>
+      <div class="pad">${BUTTONS.map(([id]) => `<button class="btn" data-b="${id}"></button>`).join('')}</div>
       <div class="power"><i></i></div>`;
     this.zone = root.querySelector('.stick-zone');
     this.base = root.querySelector('.stick'); this.knob = root.querySelector('.knob');
@@ -38,22 +41,24 @@ export class Controls {
     this.bind();
   }
   layout() {
-    const unit = 62 * settings.size;
+    const unit = Math.min(76, innerHeight * 0.195) * settings.size;
     this.root.style.setProperty('--op', settings.opacity);
     this.root.style.setProperty('--u', unit + 'px');
     for (const [id, cx, cy, size] of BUTTONS) {
       const b = this.buttons[id];
       b.style.width = b.style.height = unit * size + 'px';
-      b.style.right = cx * unit + 'px';
-      b.style.bottom = cy * unit + 'px';
+      b.style.right = (cx - size / 2) * unit + 'px';
+      b.style.bottom = (cy - size / 2) * unit + 'px';
     }
+    this.labelled = false;
+    this.setMode(this.mode);
   }
   setMode(mode) {
     if (mode === this.mode && this.labelled) return;
     this.mode = mode; this.labelled = true;
     for (const [id, text] of Object.entries(LABELS[mode])) {
       const b = this.buttons[id];
-      b.textContent = text; b.classList.toggle('hidden', !text);
+      b.textContent = text; b.classList.toggle('hidden', !text || EXTRA.includes(id) && !settings.extraButtons);
     }
   }
   bind() {
@@ -62,7 +67,7 @@ export class Controls {
       e.preventDefault();
       const btn = e.target.closest('.btn');
       try { e.target.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
-      if (btn) { if (this.press(btn.dataset.b, e.pointerId)) { btn.classList.add('on'); buzz(12); } return; }
+      if (btn) { if (this.press(btn.dataset.b, e.pointerId, e.clientY)) { btn.classList.add('on'); buzz(12); } return; }
       if (e.target.closest('.stick-zone') && this.stick.id === null) {
         // Floating stick: it appears where the thumb lands.
         this.stick.id = e.pointerId; this.stick.ox = e.clientX; this.stick.oy = e.clientY;
@@ -72,6 +77,7 @@ export class Controls {
     };
     const move = (e) => {
       e.preventDefault();
+      for (const h of Object.values(this.held)) if (h.id === e.pointerId && h.y - e.clientY > SWIPE) h.swiped = true;
       const s = this.stick;
       if (e.pointerId !== s.id) return;
       const radius = 52 * settings.size;
@@ -111,15 +117,14 @@ export class Controls {
   }
   reset() { this.resetStick(); this.held = {}; this.queue = []; this.keys.clear(); for (const b of Object.values(this.buttons)) b.classList.remove('on'); }
 
-  press(name, id) {
+  press(name, id, y = 0) {
     // One finger per button, and no accidental double taps.
     const now = performance.now();
     if (this.held[name] || now - (this.released[name] || -1e9) < 90) return false;
-    this.held[name] = { id, at: performance.now(), mode: this.mode };
+    this.held[name] = { id, y, at: now, mode: this.mode };
     if (this.mode === 'defend') {
-      if (name === 'shoot') this.queue.push({ type: 'tackle', power: 0 });
-      else if (name === 'lob') this.queue.push({ type: 'slide', power: 0 });
-      else if (name === 'switch') this.queue.push({ type: 'switch', power: 0 });
+      if (name === 'lob') this.queue.push({ type: 'slide', power: 0 });
+      else if (name === 'through') this.queue.push({ type: 'switch', power: 0 });
     } else if (this.mode === 'keeper' && name === 'shoot') this.queue.push({ type: 'tackle', power: 0 });
     return true;
   }
@@ -129,9 +134,11 @@ export class Controls {
     delete this.held[name];
     this.released[name] = performance.now();
     this.buttons[name]?.classList.remove('on');
+    if (h.mode === 'defend' && name === 'shoot') this.queue.push({ type: h.swiped ? 'slide' : 'tackle', power: 0 });
     // Kicks fire on release so that hold time sets power.
     if ((h.mode === 'attack' || h.mode === 'setpiece') && ['shoot', 'pass', 'lob', 'through', 'finesse'].includes(name)) {
-      this.queue.push({ type: name, power: clamp((performance.now() - h.at) / 800, 0, 1) });
+      const type = h.swiped && name === 'pass' ? 'lob' : h.swiped && name === 'shoot' ? 'finesse' : name;
+      this.queue.push({ type, power: clamp((performance.now() - h.at) / 800, 0, 1) });
     }
   }
 

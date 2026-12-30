@@ -1,4 +1,4 @@
-import { TEAMS, teamById, lineup, overall, SKIN, HAIR } from '../teams/teams.js';
+import { TEAMS, NATIONS, KIT_COLOURS, setCustom, teamById, lineup, overall, SKIN, HAIR } from '../teams/teams.js';
 import { FORMATIONS } from '../teams/formations.js';
 import { STADIUMS, TIMES } from '../stadium/stadium.js';
 import { DIFFICULTIES, DURATIONS } from '../core/config.js';
@@ -10,6 +10,7 @@ import { CAMERAS } from '../camera/camera.js';
 import { canVibrate } from '../controls/touch.js';
 import { setVolumes, sound } from '../audio/audio.js';
 import { hex } from './hud.js';
+import { crest, icon, portrait } from './art.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -18,6 +19,7 @@ export class Menus {
   constructor(root, app) {
     this.root = root; this.app = app; this.stack = [];
     this.cfg = { home: 'aur', away: 'cri', formation: '', stadium: 'meridian', ...load('cfg', {}) };
+    setCustom(load('custom', {}));
     root.addEventListener('click', (e) => {
       const el = e.target.closest('[data-act]');
       if (!el || el.disabled) return;
@@ -32,6 +34,7 @@ export class Menus {
         saveSettings(); setVolumes(); this.app.applySettings(el.dataset.set);
       }
       if (el.dataset.field) this.draft[el.dataset.field] = el.value;
+      if (el.dataset.custom) this.saveCustom({ name: el.value });
     });
   }
 
@@ -46,13 +49,18 @@ export class Menus {
     return `<div class="screen"><header>${back ? '<button class="back" data-act="back">‹ Back</button>' : ''}<h2>${title}</h2></header><div class="body">${body}</div>${foot ? `<footer>${foot}</footer>` : ''}</div>`;
   }
   main() {
-    const tile = (act, title, sub, extra = '') => `<button class="tile ${extra}" data-act="${act}"><b>${title}</b><span>${sub}</span></button>`;
-    return `<div class="screen home"><div class="logo"><em>STREET TO STADIUM</em><h1>APEX<i>ELEVEN</i></h1></div>
-      <div class="tiles">${tile('play', 'PLAY', 'Instant kick-off', 'hero')}${tile('open:quick', 'Quick Match', 'Pick teams and stadium')}${tile('open:tournament', 'Tournament', 'Eight-team knockout')}
-      ${tile('open:career', 'Career', 'Your player, your season')}${tile('open:shootout', 'Penalty Shootout', 'Best of five')}${tile('open:training', 'Training', 'Five drills')}
-      ${tile('open:practice', 'Practice Match', 'No clock, no offside')}${tile('open:settings', 'Settings', 'Graphics, controls, sound')}</div></div>`;
+    const item = (act, ico, title, on = '') => `<button class="item ${on}" data-act="${act}">${icon(ico)}<b>${title}</b></button>`;
+    const star = teamById(this.cfg.home), face = portrait(star, { skin: 2, hair: 0, style: 1 }, 10, 0.4);
+    const level = 1 + Math.floor(load('played', 0) / 3);
+    return `<div class="home"><div class="brand">${icon('ball')}<div><b>APEX<i>XI</i></b><span>F O O T B A L L</span></div></div>
+      <nav>${item('open:quick', 'ball', 'Quick Match', 'sel')}${item('open:career', 'career', 'Career Mode')}${item('open:tournament', 'cup', 'Tournament')}
+      ${item('open:training', 'cone', 'Training')}${item('open:shootout', 'goal', 'Penalty Shootout')}${item('open:settings', 'gear', 'Settings')}</nav>
+      <div class="profile">${icon('user')}<div><b>${esc(settings.profile || 'Player')}</b><span>Level ${level}</span></div></div>
+      ${face ? `<img class="hero" src="${face}" alt="">` : ''}</div>`;
   }
   open(view) {
+    if ((view === 'career' || view === 'tournament') && !TEAMS.some((t) => t.id === this.cfg.home)) this.cfg.home = 'aur';
+    if (view === 'quick') this.tab = this.tab || 'clubs';
     if (view === 'career') { this.cdata = loadCareer(); this.draft = { name: 'Alex Vega', role: 'ST', num: '10', teamId: this.cfg.home, skin: 2, hair: 0, style: 0 }; }
     if (view === 'tournament') this.tour = load('tour', null);
     this.go(view);
@@ -72,14 +80,32 @@ export class Menus {
       <div class="badge" style="--a:${hex(t.primary)};--b:${hex(t.secondary)}">${t.short}</div><button data-act="cycle:${key}:1">›</button></div>
       <h3>${t.name}</h3><div class="ovr">${overall(t)} OVR</div>${bar('ATT', t.attack)}${bar('MID', t.midfield)}${bar('DEF', t.defence)}${bar('GK', t.goalkeeping)}</div>`;
   }
+  list() { return this.current?.[0] === 'quick' && this.tab === 'national' ? NATIONS : this.current?.[0] === 'career' || this.current?.[0] === 'tournament' ? TEAMS : [...TEAMS, ...NATIONS]; }
   cycle(key, d) {
-    let i = TEAMS.findIndex((t) => t.id === this.cfg[key]);
+    let list = this.list();
+    if (this.current[0] === 'quick' && this.tab === 'clubs') list = TEAMS;
+    // On the custom tab the left side is your own team and only opponents change.
+    if (this.current[0] === 'quick' && this.tab === 'custom') { if (key === 'home') return; list = [...TEAMS, ...NATIONS]; }
+    let i = list.findIndex((t) => t.id === this.cfg[key]);
     const other = key === 'home' ? this.cfg.away : this.cfg.home;
-    do { i = (i + +d + TEAMS.length) % TEAMS.length; } while (TEAMS[i].id === other);
-    this.cfg[key] = TEAMS[i].id;
+    do { i = (i + +d + list.length) % list.length; } while (list[i].id === other);
+    this.cfg[key] = list[i].id;
     if (key === 'home') this.cfg.formation = '';
     this.store(); this.redraw();
   }
+  teamTab(v) {
+    this.tab = v;
+    const c = this.cfg;
+    if (v === 'custom') { c.home = 'custom'; if (c.away === 'custom') c.away = 'cri'; }
+    else {
+      const list = v === 'national' ? NATIONS : TEAMS;
+      if (!list.some((t) => t.id === c.home)) c.home = list[0].id;
+      if (!list.some((t) => t.id === c.away) || c.away === c.home) c.away = list.find((t) => t.id !== c.home).id;
+    }
+    c.formation = ''; this.store(); this.redraw();
+  }
+  saveCustom(change) { const c = { ...load('custom', {}), ...change }; save('custom', c); setCustom(c); }
+  colour(which, i) { this.saveCustom({ [which]: KIT_COLOURS[+i] }); this.redraw(); }
   chips(name, items, value) {
     return `<div class="opt"><label>${name}</label><div class="chips">${items.map(([v, text, act]) => `<button class="${String(v) === String(value) ? 'sel' : ''}" data-act="${act}:${v}">${text}</button>`).join('')}</div></div>`;
   }
@@ -100,9 +126,24 @@ export class Menus {
 
   // ---------- modes ----------
   quick() {
-    return this.page('Quick Match', `<div class="versus">${this.teamCard('home', 'YOU')}<div class="vs">VS</div>${this.teamCard('away', 'OPPONENT')}</div>${this.matchOptions()}`,
-      `<button data-act="go:squad">Formation &amp; squad</button><button class="primary" data-act="play">Kick off</button>`);
+    const tabs = [['clubs', 'CLUBS'], ['national', 'NATIONAL'], ['custom', 'CUSTOM']].map(([v, t]) => `<button class="${this.tab === v ? 'sel' : ''}" data-act="teamTab:${v}">${t}</button>`).join('');
+    const side = (key) => {
+      const t = teamById(this.cfg[key]);
+      const rating = Math.max(1, Math.min(5, Math.round((overall(t) - 68) / 4 * 2) / 2));
+      return `<div class="pick">${crest(t)}<h3>${esc(t.name)}</h3><div class="stars"><span style="width:${rating * 20}%">★★★★★</span>★★★★★</div>
+        <div class="trio">${[['ATT', t.attack], ['MID', t.midfield], ['DEF', t.defence]].map(([n, v]) => `<div><small>${n}</small><b>${v}</b></div>`).join('')}</div></div>`;
+    };
+    const star = (key, turn, look) => { const u = portrait(teamById(this.cfg[key]), look, key === 'home' ? 9 : 10, turn); return u ? `<img class="side ${key}" src="${u}" alt="">` : ''; };
+    const c = load('custom', {});
+    const swatches = (which, def) => KIT_COLOURS.map((v, i) => `<button class="swatch ${(c[which] ?? def) === v ? 'sel' : ''}" style="background:${hex(v)}" data-act="colour:${which}:${i}" aria-label="${which} colour"></button>`).join('');
+    const custom = this.tab === 'custom' ? `<div class="custom"><input data-custom="name" maxlength="18" placeholder="Team name" value="${esc(c.name || '')}">
+      <div class="chips">${swatches('primary', KIT_COLOURS[0])}</div><div class="chips">${swatches('secondary', KIT_COLOURS[6])}</div></div>` : '';
+    return `<div class="select">${star('home', 0.5, { skin: 3, hair: 0, style: 1 })}${star('away', -0.5, { skin: 1, hair: 4, style: 3 })}
+      <button class="arrow-back" data-act="back" aria-label="Back">←</button><h2>SELECT YOUR TEAM</h2><div class="tabs">${tabs}</div>
+      <div class="matchup"><button class="chev" data-act="cycle:home:1" aria-label="Change your team">‹</button>${side('home')}<div class="vs">VS</div>${side('away')}<button class="chev" data-act="cycle:away:1" aria-label="Change opponent">›</button></div>
+      ${custom}<div class="actions"><button data-act="go:matchSettings">Match settings</button><button data-act="go:squad">Formation</button><button class="primary" data-act="play">Kick off</button></div></div>`;
   }
+  matchSettings() { return this.page('Match settings', this.matchOptions(), '<button class="primary" data-act="play">Kick off</button>'); }
   squad() {
     const t = teamById(this.cfg.home), f = this.cfg.formation || t.formation, { starters, subs } = lineup(t, f);
     const dots = starters.map((p, i) => { const s = FORMATIONS[f][i]; return `<div class="dot" style="left:${50 + s.z * 40}%;bottom:${4 + s.x * 112}%"><b>${p.num}</b><span>${p.name.split(' ').pop()}</span></div>`; }).join('');
@@ -124,7 +165,7 @@ export class Menus {
   startShootout() { this.app.startShootout(this.options()); }
   training() {
     const best = load('best', {});
-    return this.page('Training', `<div class="tiles">${Object.entries(DRILLS).map(([k, d]) => `<button class="tile" data-act="startDrill:${k}"><b>${d.name}</b><span>${d.goal}</span><em>${best[k] != null ? 'Best: ' + (k === 'dribbling' ? best[k].toFixed(1) + ' s' : best[k]) : ''}</em></button>`).join('')}</div>`);
+    return this.page('Training', `<div class="tiles">${Object.entries(DRILLS).map(([k, d]) => `<button class="tile" data-act="startDrill:${k}"><b>${d.name}</b><span>${d.goal}</span><em>${best[k] != null ? 'Best: ' + (k === 'dribbling' ? best[k].toFixed(1) + ' s' : best[k]) : ''}</em></button>`).join('')}<button class="tile" data-act="open:practice"><b>Practice Match</b><span>Free play: no clock, no offside.</span></button></div>`);
   }
   startDrill(k) { this.app.startDrill(k, this.options()); }
 
@@ -190,8 +231,10 @@ export class Menus {
     return this.page('Settings', `${this.chips('Graphics', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']].map(([v, t]) => [v, t, 'quality']), settings.quality)}
       ${this.chips('Camera', Object.entries(CAMERAS).map(([k, v]) => [k, v, 'camera']), settings.camera)}
       ${range('opacity', 'Button opacity', 0.25, 1, 0.05)}${range('size', 'Button size', 0.75, 1.3, 0.05)}${range('sound', 'Sound volume', 0, 1, 0.05)}${range('music', 'Music volume', 0, 1, 0.05)}
+      <div class="opt"><label>Your name</label><input data-set="profile" maxlength="14" value="${esc(settings.profile)}"></div>
+      <div class="opt"><label>Extra buttons (Lob, Finesse, Shield)</label><input type="checkbox" data-set="extraButtons" ${settings.extraButtons ? 'checked' : ''}></div>
       <div class="opt"><label>Vibration</label><input type="checkbox" data-set="vibration" ${settings.vibration ? 'checked' : ''} ${canVibrate() ? '' : 'disabled'}>${canVibrate() ? '' : '<small>This browser does not support vibration (iPhone Safari included).</small>'}</div>
-      <h4>How to play</h4><p>Left thumb: move. SPRINT: run. Tap PASS, THROUGH, LOB or SHOOT; hold longer for more power. FINESSE curls a shot. SHIELD protects the ball. Without the ball: TACKLE, SLIDE, hold PRESS for a second defender, SWITCH player.</p>
+      <h4>How to play</h4><p>Left thumb: move. SPRINT: run. Tap PASS, THROUGH or SHOOT; hold longer for more power. Swipe up from PASS for a lob, and up from SHOOT for a curled finesse shot. Without the ball: TACKLE (swipe up to slide), hold PRESS for a second defender, SWITCH player.</p>
       <p>Keyboard: WASD or arrows, Shift sprint, J pass, I through, K shoot, L lob, U finesse, Space switch.</p>`);
   }
 }

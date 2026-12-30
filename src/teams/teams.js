@@ -50,7 +50,7 @@ export function makePlayer(rnd, role, rating, used) {
   };
 }
 
-export const TEAMS = T.map((t, i) => {
+const build = (t, i) => {
   const [id, name, short, primary, secondary, keeper, attack, midfield, defence, goalkeeping, formation] = t;
   const rnd = mulberry32(1000 + i * 77);
   const used = new Set();
@@ -58,8 +58,28 @@ export const TEAMS = T.map((t, i) => {
   const roles = FORMATIONS[formation].map((s) => s.role).concat(SUB_ROLES);
   const squad = roles.map((role, n) => makePlayer(rnd, role, rate(role) - (n > 10 ? 5 : 0), used));
   return { id, name, short, primary, secondary, keeper, attack, midfield, defence, goalkeeping, formation, squad };
-});
-export const teamById = (id) => TEAMS.find((t) => t.id === id);
+};
+export const TEAMS = T.map(build);
+// National sides use the same invented players.
+export const NATIONS = [
+  ['n-ind', 'India', 'IND', 0x1a6fe0, 0xff8a1f, 0x20a060, 78, 79, 77, 78, '4-2-3-1'],
+  ['n-bra', 'Brazil', 'BRA', 0xf7d116, 0x1c4fb0, 0x2bb673, 88, 85, 83, 84, '4-3-3'],
+  ['n-arg', 'Argentina', 'ARG', 0x7ec8f2, 0xffffff, 0x1b1b1b, 87, 86, 83, 85, '4-4-2'],
+  ['n-fra', 'France', 'FRA', 0x14266e, 0xffffff, 0xf2c200, 88, 85, 85, 84, '4-3-3'],
+  ['n-eng', 'England', 'ENG', 0xf4f4f4, 0x17245a, 0xf26419, 85, 86, 82, 82, '4-2-3-1'],
+  ['n-esp', 'Spain', 'ESP', 0xc8102e, 0x10204d, 0x80ed99, 84, 89, 83, 83, '4-3-3'],
+  ['n-ger', 'Germany', 'GER', 0xffffff, 0x141414, 0x2d9cdb, 83, 85, 82, 85, '4-2-3-1'],
+  ['n-jpn', 'Japan', 'JPN', 0x10307a, 0xffffff, 0xe63995, 79, 82, 79, 79, '3-5-2'],
+].map((t, i) => build(t, 20 + i));
+export const KIT_COLOURS = [0x6a2c91, 0x1e5bd8, 0xc8102e, 0x0f8a4b, 0xf7b500, 0x17171c, 0xf2f2f2, 0x00a6b4, 0xf26419, 0xe63995];
+/** The user's own side: their name and colours over an invented squad. */
+export function customTeam(c = {}) {
+  const name = (c.name || '').trim() || 'My Team';
+  return build(['custom', name, name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'MYT', c.primary ?? KIT_COLOURS[0], c.secondary ?? KIT_COLOURS[6], 0xf2c200, 82, 82, 80, 80, '4-3-3'], 40);
+}
+let custom = customTeam();
+export const setCustom = (c) => (custom = customTeam(c));
+export const teamById = (id) => (id === 'custom' ? custom : TEAMS.find((t) => t.id === id) || NATIONS.find((t) => t.id === id) || TEAMS[0]);
 export const overall = (t) => Math.round((t.attack + t.midfield + t.defence + t.goalkeeping) / 4);
 
 /** Pick the best eleven for a formation; the rest are substitutes. */
