@@ -51,6 +51,14 @@ function whistle(dur, delay = 0) {
   for (const f of [2250, 2330]) tone(f, dur, { type: 'square', vol: 0.05, delay, attack: 0.02 });
 }
 
+// Supporters clapping and drumming along during matches.
+let chant = 0;
+setInterval(() => {
+  if (!ctx || ctx.state !== 'running' || crowdBase < 0.1) return;
+  const step = chant++ % 40;
+  if ([0, 2, 4, 5, 6].includes(step)) { noise(0.07, 1900, 0.16); noise(0.05, 2600, 0.1, { delay: 0.015 }); tone(95, 0.16, { vol: 0.12, to: 60 }); }
+}, 230);
+
 export const sound = {
   click() { tone(880, 0.07, { type: 'triangle', vol: 0.15, to: 1320 }); },
   kick(power = 15) { const v = Math.min(1, power / 28); tone(160, 0.11, { vol: 0.25 + v * 0.45, to: 50 }); noise(0.05, 1800, 0.2 + v * 0.3); },
@@ -79,7 +87,7 @@ export const crowdLevel = () => crowdBase;
 export function setMusic(on) {
   clearInterval(musicTimer); musicTimer = null;
   if (!on) return;
-  const chords = [[220, 262, 330], [175, 220, 262], [262, 330, 392], [196, 247, 294]];
+  const chords = [[262, 330, 392], [196, 247, 392], [220, 262, 440], [175, 262, 349]];
   musicTimer = setInterval(() => {
     if (!ctx || ctx.state !== 'running') return;
     const c = chords[Math.floor(beat / 8) % 4];
@@ -87,7 +95,7 @@ export function setMusic(on) {
     if (beat % 4 === 0) tone(c[0] / 2, 0.45, { vol: 0.35, out: music });
     tone(c[(beat * 2) % 3] * 2, 0.18, { type: 'sine', vol: beat % 2 ? 0.05 : 0.09, out: music });
     beat++;
-  }, 272);
+  }, 230);
 }
 
 export function playEvent(e, match) {

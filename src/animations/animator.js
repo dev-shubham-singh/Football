@@ -6,30 +6,58 @@ const ease = (t) => t * t * (3 - 2 * t);
 
 /** Procedural skeletal animation: builds a target pose from the player state and blends toward it. */
 export class Animator {
-  constructor(model, seed) { this.m = model; this.phase = seed; this.t = seed * 3; this.last = -1; this.since = 0; this.prevFace = 0; this.lean = 0; this.pose = zero(); this.bx = 0; this.bz = 0; this.by = 0; }
+  constructor(model, seed) { this.m = model; this.phase = seed % 1; this.t = seed * 3; this.last = -1; this.since = 0; this.prevFace = 0; this.lean = 0; this.pose = zero(); this.bx = 0; this.bz = 0; this.by = 0; }
 
   update(p, dt) {
     if (p.anim !== this.last) { this.last = p.anim; this.since = 0; this.dur = Math.max(p.t, 0.001); }
     this.since += dt; this.t += dt;
     const speed = len(p.vx, p.vz);
-    const forward = speed > 0.1 ? Math.cos(Math.atan2(p.vz, p.vx) - p.face) : 1;
-    this.phase += dt * speed / (1.15 + speed * 0.2) * Math.PI * 2 * (forward < -0.3 ? -1 : 1) * 0.72;
+    // Gait is driven by distance covered: a planted foot travels back exactly as fast
+    // as the body moves forward, so it stays put on the grass.
+    const scale = p.look.height;
+    const heading = speed > 0.05 ? Math.atan2(p.vz, p.vx) - p.face : 0;
+    const dirF = Math.cos(heading), dirS = Math.sin(heading);
+    const run = clamp((speed - 1.8) / 5.5, 0, 1), move = clamp(speed / 0.7, 0, 1);
+    const cycle = (1.45 + Math.max(0, speed - 2) * 0.4) * (dirF < -0.5 ? 0.75 : 1); // metres per two steps
+    const reach = (0.6 + run * 0.28) * move;              // ground covered by one planted foot
+    const duty = clamp((0.6 + run * 0.28) * scale / cycle, 0.18, 0.6);
+    this.phase = (this.phase + dt * speed / cycle) % 1;
     const s = this.pose;
     for (const n of NAMES) s[n][0] = s[n][1] = s[n][2] = 0;
-    let rollX = 0, pitch = 0, lift = 0, blend = 16;
+    let rollX = 0, pitch = 0, blend = 16;
     const set = (n, z, x = 0, y = 0) => { s[n][0] = x; s[n][1] = y; s[n][2] = z; };
+    let lift = move * (-0.075 + run * 0.015 + (0.02 + run * 0.035) * Math.abs(Math.sin((this.phase - duty / 2) * Math.PI * 2)));
 
-    const run = clamp(speed / 8, 0, 1), move = clamp(speed / 1.5, 0, 1);
-    const a = Math.sin(this.phase), c = Math.cos(this.phase);
-    const swing = (0.32 + run * 0.72) * move;
-    set('thighR', a * swing + run * 0.18); set('thighL', -a * swing + run * 0.18);
-    set('shinR', -(Math.max(0, c) * (0.5 + run * 1.5) * move + 0.08));
-    set('shinL', -(Math.max(0, -c) * (0.5 + run * 1.5) * move + 0.08));
-    set('footR', a * 0.25 * move); set('footL', -a * 0.25 * move);
-    set('armR', -a * swing * 0.85, -0.1); set('armL', a * swing * 0.85, 0.1);
-    set('foreR', 0.25 + run * 1.15); set('foreL', 0.25 + run * 1.15);
-    set('spine', -run * 0.2); set('chest', -run * 0.08, 0, a * 0.12 * move); set('neck', run * 0.18);
-    lift = Math.abs(c) * 0.055 * move - run * 0.03;
+    const leg = (side, u, lateral) => {
+      let along, up, toe;
+      if (u < duty) {                                     // stance: planted
+        const k = u / duty;
+        along = reach * (0.5 - k);
+        up = 0.11 * run * Math.pow(Math.abs(2 * k - 1), 3); // heel strike and push-off
+        toe = -0.55 * Math.max(0, k - 0.7) / 0.3 * run;
+      } else {                                            // swing: fold the knee and drive through
+        const k = (u - duty) / (1 - duty);
+        along = reach * (ease(k) - 0.5) - Math.sin(Math.PI * k) * (1 - k) * 0.28 * run;
+        up = 0.11 * run * (1 - Math.sin(Math.PI * k)) + Math.sin(Math.PI * k) * (0.1 + run * 0.42 * (1.25 - k)) * move;
+        toe = -0.5 * (1 - k) * run + 0.2 * k;
+      }
+      const x = along * dirF, z = along * dirS;
+      const hipY = 0.93 + lift, dy = hipY - (0.09 + up);
+      const d = clamp(Math.hypot(x, dy), 0.25, 0.8395);
+      const bend = Math.acos(clamp(d / 0.84, -1, 1));     // two equal 0.42 m bones
+      const thigh = Math.atan2(x, dy) + bend;
+      set('thigh' + side, thigh, -Math.atan2(z, hipY) + lateral);
+      set('shin' + side, -2 * bend);
+      set('foot' + side, -(thigh - 2 * bend) + toe);
+    };
+    leg('R', this.phase, 0);
+    leg('L', (this.phase + 0.5) % 1, 0);
+
+    const c = Math.cos(this.phase * Math.PI * 2);
+    const armSwing = (0.3 + run * 0.85) * move * (dirF < 0 ? -0.5 : 1);
+    set('armR', -c * armSwing + run * 0.1, -0.12); set('armL', c * armSwing + run * 0.1, 0.12);
+    set('foreR', 0.25 + run * 1.3 - c * 0.25 * run); set('foreL', 0.25 + run * 1.3 + c * 0.25 * run);
+    set('spine', -run * 0.24 * dirF); set('chest', -run * 0.08, 0, c * 0.16 * move); set('neck', run * 0.2);
     if (speed < 0.3) {
       const breathe = Math.sin(this.t * 2.2);
       set('chest', breathe * 0.015); set('armR', 0.03, -0.14 - breathe * 0.02); set('armL', 0.03, 0.14 + breathe * 0.02);
@@ -46,7 +74,7 @@ export class Animator {
       case 'kick': {
         const t = ease(k);
         set('thighR', -0.9 + t * 2.4); set('shinR', -1.5 * (1 - t) - 0.1); set('footR', -0.4);
-        set('thighL', 0.15); set('shinL', -0.3);
+        if (speed < 2) { set('thighL', 0.15); set('shinL', -0.3); set('footL', 0.15); } // otherwise keep striding
         set('armL', 0.2, 1.1); set('armR', -0.6, -0.5); set('chest', -0.1, 0, -0.4 + t * 0.8); set('spine', -0.1 + t * 0.2);
         blend = 30; break;
       }
@@ -91,9 +119,12 @@ export class Animator {
     }
 
     const f = damp(blend, dt);
+    // Running legs follow the gait exactly; blending would make the feet drag.
+    const planted = p.state === 'run' && this.since > 0.18 && !p.shielding && !(p.slot.role === 'GK' && speed < 0.3);
     for (const n of NAMES) {
       const r = this.m.bones[n].rotation;
-      r.x += (s[n][0] - r.x) * f; r.y += (s[n][1] - r.y) * f; r.z += (s[n][2] - r.z) * f;
+      const g = planted && (n.startsWith('thigh') || n.startsWith('shin') || n.startsWith('foot')) ? 1 : f;
+      r.x += (s[n][0] - r.x) * g; r.y += (s[n][1] - r.y) * g; r.z += (s[n][2] - r.z) * g;
     }
     // Bank into turns.
     let turn = p.face - this.prevFace; this.prevFace = p.face;
@@ -101,7 +132,7 @@ export class Animator {
     this.lean += (clamp(turn / Math.max(dt, 0.001) * speed * 0.009, -0.22, 0.22) - this.lean) * damp(8, dt);
     this.bx += (rollX + (p.state === 'run' ? this.lean : 0) - this.bx) * f;
     this.bz += (pitch - this.bz) * f;
-    this.by += (lift - this.by) * damp(22, dt);
+    this.by += (lift - this.by) * (planted ? 1 : damp(22, dt));
     // Rotate the whole body about hip height so dives and slides look grounded.
     const body = this.m.body;
     body.rotation.set(this.bx, 0, this.bz);

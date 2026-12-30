@@ -216,7 +216,7 @@ export class View {
     this.targetRing.visible = !!this.target;
     if (this.target) { this.targetRing.position.set(this.target.x, 0.04, this.target.z); this.targetRing.scale.setScalar(1 + Math.sin(this.time * 6) * 0.1); }
 
-    this.excite += (0.08 - this.excite) * damp(0.35, dt);
+    this.excite += (0.3 - this.excite) * damp(0.35, dt);
     if (m.phase === 'goal') this.excite = 1;
     for (const n of this.goals.nets) { n.shake *= Math.exp(-3 * dt); n.back.position.x = 2.2 + Math.sin(this.time * 30) * n.shake * 0.22; }
     if (this.confettiT > 0) {

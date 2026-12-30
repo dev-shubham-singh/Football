@@ -56,7 +56,7 @@ export function crowdMaterial() {
 export function createCrowdBlock(seats, colours, material, rnd) {
   const mesh = new THREE.InstancedMesh(personGeometry(), material, seats.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
-  const neutral = [0x2b2f3a, 0x8b8f99, 0xd9d9d9, 0x3a4a6b, 0x1c1c1c, 0x6b4f3a];
+  const neutral = [0xffd23f, 0xff6fa5, 0x3ee6c4, 0xffffff, 0xff8a3d, 0x6cc4ff];
   seats.forEach((s, i) => {
     q.setFromAxisAngle(up, s.ry + (rnd() - 0.5) * 0.3);
     const k = 0.9 + rnd() * 0.22;

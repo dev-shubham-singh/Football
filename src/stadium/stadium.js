@@ -4,22 +4,26 @@ import { mulberry32 } from '../core/math.js';
 import { createCrowdBlock, crowdMaterial } from './crowd.js';
 
 export const STADIUMS = [
-  { id: 'meridian', name: 'Meridian Arena', info: 'Three tiers · 62,000', tiers: 3, seat: 0x17305c, frame: 0x8a93a6, roof: true, accent: '#35e0c2' },
-  { id: 'harbour', name: 'Harbour Ground', info: 'Two tiers · 38,000', tiers: 2, seat: 0x7a1220, frame: 0xb9b2a4, roof: true, accent: '#ffcf33' },
-  { id: 'highfield', name: 'Highfield Park', info: 'Open bowl · 24,000', tiers: 2, seat: 0x14512f, frame: 0x6f7780, roof: false, accent: '#ff5d8f' },
+  { id: 'meridian', name: 'Meridian Arena', info: 'Three tiers · 62,000', tiers: 3, seat: 0x2f6fd6, frame: 0xe4e9f4, roof: true, accent: '#35e0c2' },
+  { id: 'harbour', name: 'Harbour Ground', info: 'Two tiers · 38,000', tiers: 2, seat: 0xe0485a, frame: 0xf2ead8, roof: true, accent: '#ffcf33' },
+  { id: 'highfield', name: 'Highfield Park', info: 'Open bowl · 24,000', tiers: 2, seat: 0x23a873, frame: 0xdbe6e2, roof: false, accent: '#ff5d8f' },
 ];
 export const TIMES = {
-  day:     { sky: ['#5f9fe6', '#cfe6ff'], hemi: [0xdcecff, 0x3d5a32, 1.7], sun: [0xfff3da, 2.2, [40, 70, 35]], crowd: 1.0, glow: 0 },
-  evening: { sky: ['#232c63', '#f08a52'], hemi: [0xc7b6ff, 0x2e3a22, 1.25], sun: [0xffb06a, 2.0, [-60, 34, 40]], crowd: 0.78, glow: 0.45 },
-  night:   { sky: ['#02040d', '#13204a'], hemi: [0xbfd2ff, 0x1c2b1a, 1.35], sun: [0xeaf2ff, 1.9, [20, 60, 30]], crowd: 0.66, glow: 1 },
+  day:     { sky: ['#3fa9ff', '#d9f3ff'], hemi: [0xffffff, 0x8fbf6a, 2.05], sun: [0xfff6dc, 2.3, [40, 70, 35]], crowd: 1.25, glow: 0 },
+  evening: { sky: ['#6a7fe0', '#ffc28a'], hemi: [0xfff0e6, 0x7fa060, 2.1], sun: [0xffcf94, 2.3, [-60, 40, 40]], crowd: 1.12, glow: 0.35 },
+  night:   { sky: ['#101d55', '#3d5bb0'], hemi: [0xe8f0ff, 0x6c9a58, 2.2], sun: [0xffffff, 2.3, [20, 60, 30]], crowd: 1.05, glow: 1 },
 };
 const ADS = ['NOVA COLA', 'ORBITAL AIR', 'KESTREL BANK', 'ZEPHYR SPORT', 'LUMEN MOBILE', 'PIXEL PIZZA', 'TIDAL ENERGY', 'ATLAS MOTORS'];
 
 export function skyTexture(time) {
-  const c = document.createElement('canvas'); c.width = 4; c.height = 256;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
   const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, 256);
   grad.addColorStop(0, TIMES[time].sky[0]); grad.addColorStop(0.75, TIMES[time].sky[1]);
-  g.fillStyle = grad; g.fillRect(0, 0, 4, 256);
+  g.fillStyle = grad; g.fillRect(0, 0, 512, 256);
+  if (time !== 'night') {
+    g.fillStyle = 'rgba(255,255,255,0.32)';
+    for (const [x, y, r] of [[60, 50, 22], [88, 44, 30], [120, 54, 20], [270, 90, 18], [296, 82, 26], [324, 92, 17], [430, 40, 24], [456, 48, 18]]) { g.beginPath(); g.ellipse(x, y, r, r * 0.45, 0, 0, 7); g.fill(); }
+  }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -48,12 +52,12 @@ export function createStadium(def, time, quality, colours) {
   const group = new THREE.Group(), T = TIMES[time], rnd = mulberry32(99);
   const crowdMat = crowdMaterial();
   crowdMat.uniforms.uLight.value = T.crowd;
-  crowdMat.uniforms.uFog.value.set(T.sky[1]).multiplyScalar(0.4);
+  crowdMat.uniforms.uFog.value.set(T.sky[1]).multiplyScalar(0.85);
   const spacing = quality === 'low' ? 1.45 : quality === 'medium' ? 0.95 : 0.68;
   const rowSkip = quality === 'low' ? 2 : 1;
   const concrete = new THREE.MeshLambertMaterial({ color: def.seat });
   const frame = new THREE.MeshLambertMaterial({ color: def.frame });
-  const roofMat = new THREE.MeshLambertMaterial({ color: 0x20252f, side: THREE.DoubleSide });
+  const roofMat = new THREE.MeshLambertMaterial({ color: 0xf4f6fb, side: THREE.DoubleSide });
   const stands = [];
   // Each stand is built facing -z (seats rise toward +z) then rotated into place.
   const layout = [

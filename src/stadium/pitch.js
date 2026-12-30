@@ -16,22 +16,22 @@ export function createPitch(quality) {
   const s = quality === 'low' ? 9 : quality === 'medium' ? 16 : 19; // pixels per metre
   const c = document.createElement('canvas'); c.width = Math.round(W * s); c.height = Math.round(H * s);
   const g = c.getContext('2d'), rnd = mulberry32(7);
-  g.fillStyle = '#2f7a2f'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#63c443'; g.fillRect(0, 0, c.width, c.height);
   const stripe = PITCH.L / 18;
   for (let i = -3; i < 22; i++) {
-    g.fillStyle = i % 2 ? '#35892f' : '#2e7a2b';
+    g.fillStyle = i % 2 ? '#74d14d' : '#5fbd3f';
     g.fillRect((MX + i * stripe) * s, 0, stripe * s + 1, c.height);
   }
   // Grass grain and worn patches.
   const blades = quality === 'low' ? 9000 : 60000;
   for (let i = 0; i < blades; i++) {
-    g.fillStyle = rnd() < 0.5 ? 'rgba(10,50,5,0.18)' : 'rgba(190,240,120,0.11)';
+    g.fillStyle = rnd() < 0.5 ? 'rgba(40,120,20,0.12)' : 'rgba(225,255,150,0.16)';
     g.fillRect(rnd() * c.width, rnd() * c.height, 1.5, 2 + rnd() * 4);
   }
   for (const gx of [-1, 1]) {
     const px = (W / 2 + gx * (PITCH.HL - 4)) * s, py = (H / 2) * s;
     const grad = g.createRadialGradient(px, py, 0, px, py, 7 * s);
-    grad.addColorStop(0, 'rgba(120,100,50,0.28)'); grad.addColorStop(1, 'rgba(120,100,50,0)');
+    grad.addColorStop(0, 'rgba(190,170,80,0.18)'); grad.addColorStop(1, 'rgba(190,170,80,0)');
     g.fillStyle = grad; g.fillRect(px - 8 * s, py - 8 * s, 16 * s, 16 * s);
   }
   // Markings.
@@ -60,7 +60,7 @@ export function createPitch(quality) {
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
   group.add(ground);
-  const apron = new THREE.Mesh(new THREE.PlaneGeometry(300, 220), new THREE.MeshLambertMaterial({ color: 0x1c3a22 }));
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(300, 220), new THREE.MeshLambertMaterial({ color: 0x4a9a44 }));
   apron.rotation.x = -Math.PI / 2; apron.position.y = -0.05;
   group.add(apron);
   // Corner flags.
