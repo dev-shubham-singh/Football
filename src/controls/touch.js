@@ -1,0 +1,143 @@
+import { settings } from '../core/store.js';
+import { clamp } from '../core/math.js';
+
+export const canVibrate = () => typeof navigator.vibrate === 'function';
+export function buzz(ms) { if (settings.vibration && canVibrate()) navigator.vibrate(ms); }
+
+const BUTTONS = [
+  // id, column offset, row offset (in button units from the bottom right)
+  ['shoot', 0.05, 0.05, 1.35], ['pass', 1.5, 0, 1.15], ['lob', 0.1, 1.5, 1], ['through', 1.3, 1.25, 1], ['finesse', 2.75, 0.35, 0.95], ['switch', 2.45, 1.55, 0.85],
+];
+const LABELS = {
+  attack:  { shoot: 'SHOOT', pass: 'PASS', lob: 'LOB', through: 'THROUGH', finesse: 'FINESSE', switch: 'SHIELD' },
+  defend:  { shoot: 'TACKLE', pass: 'PRESS', lob: 'SLIDE', through: '', finesse: '', switch: 'SWITCH' },
+  setpiece: { shoot: 'SHOOT', pass: 'PASS', lob: 'LOB', through: '', finesse: 'CURL', switch: '' },
+  keeper:  { shoot: '', pass: '', lob: '', through: '', finesse: '', switch: '' },
+};
+
+/** Virtual joystick plus action buttons, with keyboard fallback for desktop testing. */
+export class Controls {
+  constructor(root) {
+    this.root = root;
+    this.stick = { x: 0, y: 0, id: null, ox: 0, oy: 0 };
+    this.held = {};
+    this.queue = [];
+    this.keys = new Set();
+    this.mode = 'attack';
+    this.sprintHeld = false;
+    root.innerHTML = `<div class="stick-zone"><div class="stick"><div class="knob"></div></div></div>
+      <button class="btn sprint" data-b="sprint">SPRINT</button><div class="pad">${BUTTONS.map(([id]) => `<button class="btn" data-b="${id}"></button>`).join('')}</div>
+      <div class="power"><i></i></div>`;
+    this.zone = root.querySelector('.stick-zone');
+    this.base = root.querySelector('.stick'); this.knob = root.querySelector('.knob');
+    this.power = root.querySelector('.power');
+    this.buttons = Object.fromEntries([...root.querySelectorAll('.btn')].map((b) => [b.dataset.b, b]));
+    this.layout();
+    this.setMode('attack');
+    this.bind();
+  }
+  layout() {
+    const unit = 62 * settings.size;
+    this.root.style.setProperty('--op', settings.opacity);
+    this.root.style.setProperty('--u', unit + 'px');
+    for (const [id, cx, cy, size] of BUTTONS) {
+      const b = this.buttons[id];
+      b.style.width = b.style.height = unit * size + 'px';
+      b.style.right = cx * unit + 'px';
+      b.style.bottom = cy * unit + 'px';
+    }
+  }
+  setMode(mode) {
+    if (mode === this.mode && this.labelled) return;
+    this.mode = mode; this.labelled = true;
+    for (const [id, text] of Object.entries(LABELS[mode])) {
+      const b = this.buttons[id];
+      b.textContent = text; b.classList.toggle('hidden', !text);
+    }
+  }
+  bind() {
+    const r = this.root;
+    const down = (e) => {
+      e.preventDefault();
+      const btn = e.target.closest('.btn');
+      try { e.target.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+      if (btn) { this.press(btn.dataset.b, e.pointerId); btn.classList.add('on'); buzz(12); return; }
+      if (e.target.closest('.stick-zone') && this.stick.id === null) {
+        // Floating stick: it appears where the thumb lands.
+        this.stick.id = e.pointerId; this.stick.ox = e.clientX; this.stick.oy = e.clientY;
+        this.base.style.left = e.clientX + 'px'; this.base.style.top = e.clientY + 'px';
+        this.base.classList.add('on');
+      }
+    };
+    const move = (e) => {
+      e.preventDefault();
+      const s = this.stick;
+      if (e.pointerId !== s.id) return;
+      const radius = 52 * settings.size;
+      let dx = e.clientX - s.ox, dy = e.clientY - s.oy;
+      const d = Math.hypot(dx, dy);
+      if (d > radius) { dx *= radius / d; dy *= radius / d; }
+      s.x = dx / radius; s.y = dy / radius;
+      this.knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    };
+    const up = (e) => {
+      if (e.pointerId === this.stick.id) this.resetStick();
+      for (const [name, h] of Object.entries(this.held)) if (h.id === e.pointerId) this.release(name);
+    };
+    r.addEventListener('pointerdown', down);
+    r.addEventListener('pointermove', move);
+    r.addEventListener('pointerup', up);
+    r.addEventListener('pointercancel', up);
+    r.addEventListener('lostpointercapture', up);
+    // Stop Safari gestures (scroll, zoom, callout) over the game.
+    for (const t of ['touchstart', 'touchmove']) r.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+
+    const map = { KeyJ: 'pass', KeyK: 'shoot', KeyL: 'lob', KeyI: 'through', KeyU: 'finesse', Space: 'switch', ShiftLeft: 'sprint' };
+    addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      this.keys.add(e.code);
+      if (map[e.code] && this.active) { e.preventDefault(); this.press(map[e.code], e.code); }
+    });
+    addEventListener('keyup', (e) => { this.keys.delete(e.code); if (map[e.code]) this.release(map[e.code]); });
+    addEventListener('blur', () => this.reset());
+  }
+  resetStick() {
+    Object.assign(this.stick, { x: 0, y: 0, id: null });
+    this.knob.style.transform = ''; this.base.classList.remove('on'); this.base.style.left = this.base.style.top = '';
+  }
+  reset() { this.resetStick(); this.held = {}; this.queue = []; this.keys.clear(); for (const b of Object.values(this.buttons)) b.classList.remove('on'); }
+
+  press(name, id) {
+    this.held[name] = { id, at: performance.now(), mode: this.mode };
+    if (this.mode === 'defend') {
+      if (name === 'shoot') this.queue.push({ type: 'tackle', power: 0 });
+      else if (name === 'lob') this.queue.push({ type: 'slide', power: 0 });
+      else if (name === 'switch') this.queue.push({ type: 'switch', power: 0 });
+    } else if (this.mode === 'keeper' && name === 'shoot') this.queue.push({ type: 'tackle', power: 0 });
+  }
+  release(name) {
+    const h = this.held[name];
+    if (!h) return;
+    delete this.held[name];
+    this.buttons[name]?.classList.remove('on');
+    // Kicks fire on release so that hold time sets power.
+    if ((h.mode === 'attack' || h.mode === 'setpiece') && ['shoot', 'pass', 'lob', 'through', 'finesse'].includes(name)) {
+      this.queue.push({ type: name, power: clamp((performance.now() - h.at) / 800, 0, 1) });
+    }
+  }
+
+  /** Read this frame's input in screen space and clear one-shot actions. */
+  read() {
+    let x = this.stick.x, y = this.stick.y;
+    const k = this.keys;
+    const kx = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    const ky = (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0);
+    if (kx || ky) { const n = Math.hypot(kx, ky); x = kx / n; y = ky / n; }
+    const charging = ['shoot', 'finesse', 'lob', 'pass', 'through'].find((n) => this.held[n] && this.held[n].mode !== 'defend' && this.held[n].mode !== 'keeper');
+    const amount = charging ? clamp((performance.now() - this.held[charging].at) / 800, 0, 1) : 0;
+    this.power.style.display = amount > 0.08 ? 'block' : 'none';
+    this.power.firstElementChild.style.width = amount * 100 + '%';
+    const actions = this.queue; this.queue = [];
+    return { x, y, sprint: !!this.held.sprint, shield: this.mode === 'attack' && !!this.held.switch, press: this.mode === 'defend' && !!this.held.pass, actions };
+  }
+}

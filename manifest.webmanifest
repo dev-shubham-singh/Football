@@ -1,0 +1,2 @@
+{ "name": "Apex Eleven", "short_name": "Apex Eleven", "start_url": "./", "scope": "./", "display": "fullscreen", "orientation": "landscape", "background_color": "#070b18", "theme_color": "#070b18",
+  "icons": [{ "src": "./src/assets/icon-180.png", "sizes": "180x180", "type": "image/png" }] }
