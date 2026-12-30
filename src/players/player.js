@@ -12,25 +12,84 @@ export function createPlayer(data, team, index, slot) {
 }
 export function setState(p, state, t = 0) { p.state = state; p.t = t; p.anim++; }
 export const busy = (p) => p.state !== 'run';
-export const topSpeed = (p, sprint) => (sprint ? 6.0 + p.attrs.pace * 0.031 : 4.0 + p.attrs.pace * 0.016) * (0.82 + 0.18 * p.stamina);
+const pace01 = (p) => clamp((p.attrs.pace - 50) / 45, 0, 1);
+const tired = (p) => 0.85 + 0.15 * p.stamina;
+/** Metres per second. Sprinting spans 6.3 to 8.3 across the pace range. */
+export const topSpeed = (p, sprint) => (sprint ? 6.3 + pace01(p) * 2.0 : 4.3 + pace01(p) * 0.9) * tired(p);
+export const WALK = 1.7, JOG = 3.1;
+const BRAKE = 6.5;          // m/s² when stopping
+const GRIP = 10;                      // lateral m/s² available for turning
 
-/** Accelerate toward a desired direction (magnitude 0..1). */
-export function movePlayer(p, dx, dz, sprint, dt, speedMul = 1, withBall = false) {
+/** Stick deflection 0..1 to target speed: walk, jog, then run. */
+function paceFor(p, mag) {
+  if (mag < 0.35) return WALK * clamp(mag / 0.25, 0.6, 1);
+  if (mag < 0.7) return WALK + (JOG - WALK) * (mag - 0.35) / 0.35;
+  return JOG + (topSpeed(p, false) - JOG) * clamp((mag - 0.7) / 0.28, 0, 1);
+}
+
+/**
+ * Momentum-based locomotion shared by the user and the CPU. Velocity always has a
+ * heading and a speed: the heading can only rotate as fast as grip allows, so there
+ * is no sideways drift. opts: { ball, faceAt (jockey), cap (m/s) }.
+ */
+export function movePlayer(p, dx, dz, sprint, dt, speedMul = 1, opts = {}) {
   const mag = Math.min(1, len(dx, dz));
-  p.sprint = sprint && mag > 0.5 && p.stamina > 0.05;
-  let max = topSpeed(p, p.sprint) * speedMul;
-  if (withBall) max *= 0.86 + p.attrs.dribbling * 0.001;
-  const want = mag < 0.08 ? 0 : max * (mag < 0.45 ? 0.42 : 1);
-  const n = mag || 1;
-  const ax = (dx / n) * want - p.vx, az = (dz / n) * want - p.vz;
-  const need = len(ax, az);
-  const rate = (want === 0 ? 22 : 11 + p.attrs.pace * 0.07) * dt;
-  const k = need > rate ? rate / need : 1;
-  p.vx += ax * k; p.vz += az * k;
-  const sp = len(p.vx, p.vz);
-  const target = mag > 0.08 ? Math.atan2(dz, dx) : sp > 0.5 ? Math.atan2(p.vz, p.vx) : null;
-  if (target !== null) p.face += clamp(angleDiff(target, p.face), -13 * dt, 13 * dt);
-  p.stamina = clamp(p.stamina + (p.sprint ? -0.035 * (1.4 - p.attrs.physical / 100) : 0.03) * dt, 0.05, 1);
+  let speed = len(p.vx, p.vz);
+  let heading = speed > 0.05 ? Math.atan2(p.vz, p.vx) : p.face;
+  const moving = mag > 0.08;
+  p.sprint = sprint && mag > 0.5 && p.stamina > 0.08;
+  let want = 0, aim = heading;
+  if (moving) {
+    aim = Math.atan2(dz, dx);
+    p.intent = opts.intent ?? aim;
+    want = (p.sprint ? topSpeed(p, true) : paceFor(p, mag)) * speedMul;
+    if (opts.ball) want *= (p.sprint ? 0.84 : 0.9) + p.attrs.dribbling * 0.0006;
+    if (opts.faceAt !== undefined) {
+      // Jockeying: side steps are slower than running, back-pedalling slower still.
+      const off = Math.abs(angleDiff(aim, opts.faceAt));
+      want = Math.min(want, off < 0.8 ? 4.2 : off < 2.2 ? 3.2 : 2.6);
+    }
+    if (opts.cap !== undefined) want = Math.min(want, opts.cap);
+  }
+
+  let turn = moving ? angleDiff(aim, heading) : 0;
+  const sharp = Math.abs(turn);
+  if (speed < 0.6 && moving) {
+    heading = aim; turn = 0;
+    // Get the body round before pushing off.
+    want *= clamp(Math.cos(angleDiff(aim, p.face)) * 0.6 + 0.6, 0.3, 1);
+    if (opts.faceAt !== undefined) want = Math.max(want, Math.min(2.2, paceFor(p, mag)));
+  } else if (sharp > 2.3) {
+    want = 0;                               // reversing: brake first, then push back
+  } else if (sharp > 0.55) {
+    want *= clamp(1.25 - sharp * 0.5, 0.3, 1); // cut speed for a sharp turn
+  }
+  if (sharp <= 2.3 && turn) {
+    const rate = Math.min(9, (opts.ball ? GRIP * 0.85 : GRIP) / Math.max(speed, 0.5));
+    heading += clamp(turn, -rate * dt, rate * dt);
+  }
+
+  if (!moving) p.intent = undefined;
+
+  if (speed < want) {
+    // Strong first steps that fade as top speed approaches.
+    const top = Math.max(want, topSpeed(p, p.sprint));
+    const acc = (4.4 + pace01(p) * 1.8) * (1 - 0.72 * clamp(speed / top, 0, 1));
+    speed = Math.min(want, speed + acc * dt);
+  } else speed = Math.max(want, speed - (want === 0 ? BRAKE : BRAKE * 0.8) * dt);
+  if (speed < 0.03) speed = 0;
+  const along = p.vx * Math.cos(heading) + p.vz * Math.sin(heading);
+  p.accel = (speed - Math.max(0, along)) / Math.max(dt, 1e-4);
+  p.vx = Math.cos(heading) * speed; p.vz = Math.sin(heading) * speed;
+
+  // The body turns toward where the player is going (or watching), never instantly.
+  const look = opts.faceAt ?? (moving ? aim : speed > 0.4 ? heading : null);
+  if (look !== null) {
+    const rate = clamp(11 - speed * 0.85, 4, 11);
+    p.face += clamp(angleDiff(look, p.face), -rate * dt, rate * dt);
+  }
+  const effort = speed > 5.6 ? -0.035 * (1.4 - p.attrs.physical / 100) : speed > 3.5 ? 0.004 : 0.03;
+  p.stamina = clamp(p.stamina + effort * dt, 0.05, 1);
 }
 
 export function integrate(p, dt) {
@@ -40,9 +99,16 @@ export function integrate(p, dt) {
   p.cool = Math.max(0, p.cool - dt);
   if (p.state !== 'run') {
     p.t -= dt;
-    const drag = p.state === 'slide' ? 1.6 : p.state === 'celebrate' ? 0 : 5;
-    p.vx *= Math.max(0, 1 - drag * dt); p.vz *= Math.max(0, 1 - drag * dt);
-    if (p.t <= 0) setState(p, p.state === 'slide' || p.state === 'dive' ? 'down' : 'run', p.state === 'slide' || p.state === 'dive' ? 0.35 : 0);
+    if (p.turnTo !== undefined) p.face += clamp(angleDiff(p.turnTo, p.face), -14 * dt, 14 * dt);
+    // Ground friction while committed to an action, in m/s² so momentum carries.
+    const friction = { slide: 6, dive: 10.5, celebrate: 0, kick: 4, header: 3, throw: 8 }[p.state] ?? 8;
+    const speed = len(p.vx, p.vz);
+    if (speed > 0) { const k = Math.max(0, speed - friction * dt) / speed; p.vx *= k; p.vz *= k; }
+    if (p.t <= 0) {
+      p.turnTo = undefined;
+      const fall = p.state === 'slide' || p.state === 'dive';
+      setState(p, fall ? 'down' : 'run', fall ? 0.45 : 0);
+    }
   }
 }
 

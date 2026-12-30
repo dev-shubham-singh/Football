@@ -4,6 +4,7 @@ import { clamp } from '../core/math.js';
 export const canVibrate = () => typeof navigator.vibrate === 'function';
 export function buzz(ms) { if (settings.vibration && canVibrate()) navigator.vibrate(ms); }
 
+const DEAD = 0.14;
 const BUTTONS = [
   // id, column offset, row offset (in button units from the bottom right)
   ['shoot', 0.05, 0.05, 1.35], ['pass', 1.5, 0, 1.15], ['lob', 0.1, 1.5, 1], ['through', 1.3, 1.25, 1], ['finesse', 2.75, 0.35, 0.95], ['switch', 2.45, 1.55, 0.85],
@@ -20,7 +21,7 @@ export class Controls {
   constructor(root) {
     this.root = root;
     this.stick = { x: 0, y: 0, id: null, ox: 0, oy: 0 };
-    this.held = {};
+    this.held = {}; this.released = {};
     this.queue = [];
     this.keys = new Set();
     this.mode = 'attack';
@@ -61,7 +62,7 @@ export class Controls {
       e.preventDefault();
       const btn = e.target.closest('.btn');
       try { e.target.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
-      if (btn) { this.press(btn.dataset.b, e.pointerId); btn.classList.add('on'); buzz(12); return; }
+      if (btn) { if (this.press(btn.dataset.b, e.pointerId)) { btn.classList.add('on'); buzz(12); } return; }
       if (e.target.closest('.stick-zone') && this.stick.id === null) {
         // Floating stick: it appears where the thumb lands.
         this.stick.id = e.pointerId; this.stick.ox = e.clientX; this.stick.oy = e.clientY;
@@ -77,7 +78,9 @@ export class Controls {
       let dx = e.clientX - s.ox, dy = e.clientY - s.oy;
       const d = Math.hypot(dx, dy);
       if (d > radius) { dx *= radius / d; dy *= radius / d; }
-      s.x = dx / radius; s.y = dy / radius;
+      // Radial dead zone, rescaled so movement starts from a walk; same range in every direction.
+      const m = Math.min(1, d / radius), live = m < DEAD ? 0 : (m - DEAD) / (1 - DEAD);
+      s.x = m > 0 ? dx / Math.min(d, radius) * live : 0; s.y = m > 0 ? dy / Math.min(d, radius) * live : 0;
       this.knob.style.transform = `translate(${dx}px, ${dy}px)`;
     };
     const up = (e) => {
@@ -90,7 +93,8 @@ export class Controls {
     r.addEventListener('pointercancel', up);
     r.addEventListener('lostpointercapture', up);
     // Stop Safari gestures (scroll, zoom, callout) over the game.
-    for (const t of ['touchstart', 'touchmove']) r.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+    for (const t of ['touchstart', 'touchmove', 'touchend', 'contextmenu', 'dblclick']) r.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+    for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => { if (this.active) e.preventDefault(); }, { passive: false });
 
     const map = { KeyJ: 'pass', KeyK: 'shoot', KeyL: 'lob', KeyI: 'through', KeyU: 'finesse', Space: 'switch', ShiftLeft: 'sprint' };
     addEventListener('keydown', (e) => {
@@ -108,17 +112,22 @@ export class Controls {
   reset() { this.resetStick(); this.held = {}; this.queue = []; this.keys.clear(); for (const b of Object.values(this.buttons)) b.classList.remove('on'); }
 
   press(name, id) {
+    // One finger per button, and no accidental double taps.
+    const now = performance.now();
+    if (this.held[name] || now - (this.released[name] || -1e9) < 90) return false;
     this.held[name] = { id, at: performance.now(), mode: this.mode };
     if (this.mode === 'defend') {
       if (name === 'shoot') this.queue.push({ type: 'tackle', power: 0 });
       else if (name === 'lob') this.queue.push({ type: 'slide', power: 0 });
       else if (name === 'switch') this.queue.push({ type: 'switch', power: 0 });
     } else if (this.mode === 'keeper' && name === 'shoot') this.queue.push({ type: 'tackle', power: 0 });
+    return true;
   }
   release(name) {
     const h = this.held[name];
     if (!h) return;
     delete this.held[name];
+    this.released[name] = performance.now();
     this.buttons[name]?.classList.remove('on');
     // Kicks fire on release so that hold time sets power.
     if ((h.mode === 'attack' || h.mode === 'setpiece') && ['shoot', 'pass', 'lob', 'through', 'finesse'].includes(name)) {

@@ -1,7 +1,7 @@
 import { clamp, len, dist, segDist } from '../core/math.js';
 import { PITCH } from '../core/config.js';
 import { predict } from '../physics/ball.js';
-import { movePlayer } from '../players/player.js';
+import { movePlayer, topSpeed } from '../players/player.js';
 import { doPass, doShot, doTackle, nearestOpp } from '../gameplay/actions.js';
 
 const skillOf = (m, team) => (m.userSide === team ? { reaction: 0.25, error: 1, pressers: 1, speed: 1, awareness: 0.75 } : m.diff);
@@ -70,13 +70,13 @@ export function teamPlan(m) {
     if (!m.owner) {
       let best = null, bt = 1e9, bp = null;
       for (const p of mates) {
-        const speed = 6 + p.attrs.pace * 0.025;
+        const speed = topSpeed(p, true) * 0.82;
         const s = path.find((q) => q.y < 1.6 && len(q.x - p.x, q.z - p.z) < speed * q.t + 0.5) || path[path.length - 1];
         const t = s.t + len(s.x - p.x, s.z - p.z) / speed * 0.2;
         if (t < bt) { bt = t; best = p; bp = s; }
       }
       if (m.intended && m.intended.team === team && !m.intended.off) {
-        const s = path.find((q) => q.y < 1.8 && len(q.x - m.intended.x, q.z - m.intended.z) < 7 * q.t + 0.5) || path[path.length - 1];
+        const s = path.find((q) => q.y < 1.8 && len(q.x - m.intended.x, q.z - m.intended.z) < topSpeed(m.intended, true) * 0.8 * q.t + 0.5) || path[path.length - 1];
         m.intended.tx = s.x; m.intended.tz = s.z; m.intended.urgent = true;
         if (best === m.intended) best = null;
       }
@@ -99,13 +99,31 @@ export function aiMove(m, p, dt) {
   if (p.state !== 'run') return;
   const sk = skillOf(m, p.team);
   const dx = p.tx - p.x, dz = p.tz - p.z, d = len(dx, dz);
-  if (d > 0.5) {
-    const k = p.urgent ? 1 : clamp(d / 5, 0.3, 1);
-    movePlayer(p, (dx / d) * k, (dz / d) * k, p.urgent || d > 12, dt, sk.speed);
+  const o0 = m.owner, b = m.ball, dir = m.dir[p.team];
+  const ballD = len(b.x - p.x, b.z - p.z);
+  const role = p.slot.role;
+  const defender = ['CB', 'LB', 'RB', 'CDM'].includes(role), attacker = ['ST', 'LW', 'RW'].includes(role);
+  const opts = {};
+  // Defenders near the carrier stay goal-side on their toes, watching the ball.
+  if (o0 && o0.team !== p.team && ballD < (defender ? 9 : 6) && d < 7) opts.faceAt = Math.atan2(b.z - p.z, b.x - p.x);
+  else if (m.intended === p && ballD < 6) opts.faceAt = Math.atan2(b.z - p.z, b.x - p.x);
+  // Arrive under control: no faster than can be braked in the distance left.
+  if (!p.urgent) opts.cap = Math.sqrt(2 * 3.5 * Math.max(0, d - 0.3));
+  if (d > (p.speedNow > 0.3 ? 0.4 : 1.1)) {
+    const recovering = defender && (b.x - p.x) * dir < -8 && o0 && o0.team !== p.team;
+    const breaking = attacker && o0?.team === p.team && b.x * dir > -10 && (p.tx - p.x) * dir > 7;
+    const sprint = p.stamina > 0.35 && d > 4 && (p.urgent || recovering || breaking);
+    let effort;
+    if (p.urgent) effort = 1;
+    else if (d > 18 || recovering || breaking) effort = 0.95;
+    else if (d > 8) effort = attacker || role === 'LM' || role === 'RM' ? 0.82 : 0.7;
+    else effort = d > 3 ? 0.55 : 0.33;
+    movePlayer(p, (dx / d) * effort, (dz / d) * effort, sprint, dt, sk.speed, opts);
   } else {
-    movePlayer(p, 0, 0, false, dt);
-    p.face = Math.atan2(m.ball.z - p.z, m.ball.x - p.x);
+    opts.faceAt = Math.atan2(b.z - p.z, b.x - p.x);
+    movePlayer(p, 0, 0, false, dt, 1, opts);
   }
+  p.speedNow = len(p.vx, p.vz);
   // Defensive challenges.
   const o = m.owner;
   if (o && o.team !== p.team && p.role2 === 'press' && p.cool <= 0 && m.userSide !== p.team) {
@@ -123,13 +141,15 @@ export function aiCarrier(m, p, dt) {
   const gx = d * PITCH.HL, gd = len(gx - p.x, p.z);
   p.think -= dt;
   const press = nearestOpp(m, p);
-  if (p.think <= 0 && p.state === 'run') {
+  const reach = len(m.ball.x - p.x, m.ball.z - p.z);
+  // Decisions can only be carried out with the ball at the player's feet.
+  if (p.think <= 0 && p.state === 'run' && reach < 0.95) {
     p.think = sk.reaction + Math.random() * 0.25;
     const angleOk = Math.abs(p.z) < (PITCH.HL - p.x * d) * 1.4 + 4;
     if (gd < 30 && angleOk) {
       let blockers = 0;
       for (const o of m.players) if (o.team !== p.team && o.slot.role !== 'GK' && !o.off && segDist(o.x, o.z, p.x, p.z, gx, 0) < 1) blockers++;
-      const want = (gd < 13 ? 1 : gd < 20 ? 0.8 : 0.4) - blockers * 0.15;
+      const want = (gd < 16 ? 1 : gd < 23 ? 0.9 : 0.55) - blockers * 0.12;
       if (Math.random() < want) {
         const k = m.players[(1 - p.team) * 11];
         const side = (k.z > 0 ? -1 : 1) * (Math.random() < 0.5 + sk.awareness * 0.4 ? 1 : -1);
@@ -158,6 +178,8 @@ export function aiCarrier(m, p, dt) {
       if (s > bs) { bs = s; best = q; type = lofted ? 'lob' : gain > 8 && space > 4 && Math.random() < 0.4 ? 'through' : 'pass'; }
     }
     const eager = press < 3 ? 0.75 : p.x * d > 15 ? 0.3 : 0.2;
+    // Through on goal: keep running at it instead of passing backwards.
+    if (best && p.x * d > 25 && gd < 38 && press > 3 && (best.x - p.x) * d < 2) best = null;
     const wide = Math.abs(p.z) > 17 && p.x * d > PITCH.HL - 20;
     if (wide && Math.random() < 0.6) { doPass(m, p, 'lob', gx - d * 9 - p.x, -p.z, 0.4, null, sk.error); return; }
     if (best && bs > 6 && Math.random() < eager) { doPass(m, p, type, best.x - p.x, best.z - p.z, 0.2, best, sk.error); return; }
@@ -172,5 +194,13 @@ export function aiCarrier(m, p, dt) {
     if (od < 6 && od > 0.01) { const w = (6 - od) / 6 * 1.3 * sk.awareness; dx += (p.x - o.x) / od * w; dz += (p.z - o.z) / od * w; }
   }
   if (Math.abs(p.z) > PITCH.HW - 4) dz -= Math.sign(p.z) * 1.2;
-  movePlayer(p, dx, dz, press > 4, dt, sk.speed, true);
+  const sprint = press > 7 && p.x * d > -5 && p.stamina > 0.4;
+  const n2 = len(dx, dz) || 1; dx /= n2; dz /= n2;
+  const intent = Math.atan2(dz, dx);
+  if (reach > 0.75) {
+    const behind = dx * (m.ball.x - p.x) + dz * (m.ball.z - p.z) < 0;
+    const k = behind && reach > 0.9 ? 1 : clamp((reach - 0.75) / 0.9, 0, 0.9);
+    dx = dx * (1 - k) + (m.ball.x - p.x) / reach * k; dz = dz * (1 - k) + (m.ball.z - p.z) / reach * k;
+  }
+  movePlayer(p, dx * (press < 2.5 ? 0.75 : 0.95), dz * (press < 2.5 ? 0.75 : 0.95), sprint, dt, sk.speed, { ball: true, intent });
 }

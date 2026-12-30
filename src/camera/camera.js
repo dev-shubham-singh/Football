@@ -31,7 +31,7 @@ export class CameraRig {
     } else {
       const close = this.mode === 'close';
       // Wider in build-up, tighter near goal.
-      const dist = (close ? 20 : 26) * (1 - nearGoal * 0.12);
+      const dist = (close ? 22 : 29) * (1 - nearGoal * 0.12);
       tx = clamp(b.x + lead, -43, 43); tz = clamp(b.z * 0.72, -22, 24);
       const c = m.controlled;
       if (c && len(c.x - b.x, c.z - b.z) < 30) tx = tx * 0.82 + c.x * 0.18;

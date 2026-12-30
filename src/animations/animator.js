@@ -6,7 +6,7 @@ const ease = (t) => t * t * (3 - 2 * t);
 
 /** Procedural skeletal animation: builds a target pose from the player state and blends toward it. */
 export class Animator {
-  constructor(model, seed) { this.m = model; this.phase = seed % 1; this.t = seed * 3; this.last = -1; this.since = 0; this.prevFace = 0; this.lean = 0; this.pose = zero(); this.bx = 0; this.bz = 0; this.by = 0; }
+  constructor(model, seed) { this.m = model; this.drive = 0; this.phase = seed % 1; this.t = seed * 3; this.last = -1; this.since = 0; this.prevFace = 0; this.lean = 0; this.pose = zero(); this.bx = 0; this.bz = 0; this.by = 0; }
 
   update(p, dt) {
     if (p.anim !== this.last) { this.last = p.anim; this.since = 0; this.dur = Math.max(p.t, 0.001); }
@@ -57,7 +57,15 @@ export class Animator {
     const armSwing = (0.3 + run * 0.85) * move * (dirF < 0 ? -0.5 : 1);
     set('armR', -c * armSwing + run * 0.1, -0.12); set('armL', c * armSwing + run * 0.1, 0.12);
     set('foreR', 0.25 + run * 1.3 - c * 0.25 * run); set('foreL', 0.25 + run * 1.3 + c * 0.25 * run);
-    set('spine', -run * 0.24 * dirF); set('chest', -run * 0.08, 0, c * 0.16 * move); set('neck', run * 0.2);
+    // Lean into acceleration, sit back when braking.
+    this.drive += (clamp((p.accel || 0) * 0.04, -0.3, 0.16) - this.drive) * damp(9, dt);
+    set('spine', -run * 0.24 * dirF - this.drive);
+    if (p.touchAnim > 0) {
+      // Reach for the ball with alternate feet, only while that foot is off the ground.
+      p.touchAnim -= dt;
+      const side = p.foot > 0 ? 'R' : 'L', u = side === 'R' ? this.phase : (this.phase + 0.5) % 1;
+      if (u >= duty || speed < 0.5) s['thigh' + side][2] += Math.sin(clamp(p.touchAnim / 0.2, 0, 1) * Math.PI) * 0.35;
+    } set('chest', -run * 0.08, 0, c * 0.16 * move); set('neck', run * 0.2);
     if (speed < 0.3) {
       const breathe = Math.sin(this.t * 2.2);
       set('chest', breathe * 0.015); set('armR', 0.03, -0.14 - breathe * 0.02); set('armL', 0.03, 0.14 + breathe * 0.02);

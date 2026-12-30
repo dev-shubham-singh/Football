@@ -19,7 +19,7 @@ export function keeperThink(m, k, dt) {
       if (hit && Math.abs(hit.z) < PITCH.GOAL_HW + 1 && hit.y < 3) {
         const off = hit.z - k.z;
         if ((Math.abs(off) > 0.7 || hit.y > 1.7) && hit.t < 0.6) {
-          const sp = Math.min(4.3 * skill, Math.abs(off) / Math.max(0.12, hit.t));
+          const sp = Math.min(3.8 * skill, Math.abs(off) / Math.max(0.12, hit.t));
           k.vz = Math.sign(off) * sp; k.vx = 0;
           k.diveZ = Math.sign(off); k.diveY = clamp(hit.y, 0.2, 2.3);
           k.face = Math.atan2(0, m.dir[k.team]);
@@ -35,7 +35,7 @@ export function keeperThink(m, k, dt) {
   if (!m.owner && m.inBox(k.team, b.x, b.z) && len(b.vx, b.vz) < 9) {
     const mine = dist(k, b);
     if (!m.players.some((o) => o.team !== k.team && dist(o, b) < mine)) {
-      movePlayer(k, b.x - k.x, b.z - k.z, true, dt); return;
+      movePlayer(k, b.x - k.x, b.z - k.z, mine > 4, dt); return;
     }
   }
   const gx = b.x - own, gz = b.z, d = len(gx, gz) || 1;
@@ -56,7 +56,7 @@ export function keeperSave(m, k) {
     // Body is a segment from the hips toward the dive direction.
     const cz = clamp(b.z, k.z - (k.diveZ < 0 ? 1.2 : 0.3), k.z + (k.diveZ > 0 ? 1.2 : 0.3));
     d = Math.hypot(b.x - k.x, b.z - cz, (b.y - k.diveY) * 0.75);
-    if (d > 0.46 * skill) return false;
+    if (d > 0.43 * skill) return false;
   } else {
     d = len(b.x - k.x, b.z - k.z);
     if (d > 0.66 || b.y > 2.6 * k.look.height) return false;

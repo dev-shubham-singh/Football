@@ -103,6 +103,8 @@ export function playEvent(e, match) {
     case 'kick': case 'header': sound.kick(e.power); break;
     case 'block': case 'tackled': sound.kick(8); break;
     case 'bounce': sound.bounce(); break;
+    case 'touch': if (match.userSide !== null) sound.kick(2); break;
+    case 'control': sound.kick(e.heavy ? 9 : 4); break;
     case 'post': sound.post(); break;
     case 'net': sound.net(); break;
     case 'whistle': sound.whistle(e.kind); break;
