@@ -43,7 +43,7 @@ function release(m, p, vx, vy, vz, spin, kind) {
   const b = m.ball;
   // Struck from where it is: the ball never jumps to the boot.
   b.y = Math.max(b.y, R);
-  b.vx = vx; b.vy = vy; b.vz = vz; b.spin = spin;
+  b.vx = vx; b.vy = vy; b.vz = vz; b.spin = spin; b.grip = 0;
   m.owner = null;
   p.cool = 0.4;
   m.touch(p);
@@ -63,7 +63,8 @@ export function doPass(m, p, type, dx, dz, power = 0, target = null, err = 1) {
     let time = 0;
     for (let i = 0; i < 2; i++) {
       const d = len(t.x + t.vx * time - b.x, t.z + t.vz * time - b.z);
-      time = Math.min(2.2, type === 'lob' ? 0.6 + d / 24 : d / (driven ? 19 : 14));
+      const e = d < 25 ? 0.7 : d < 40 ? 0.56 : 0.48;
+      time = Math.min(2.8, type === 'lob' ? 2 * loftSpeedFor(Math.max(4, d), e) * Math.sin(e) / 9.81 : d / (driven ? 19 : 14));
     }
     tx = t.x + t.vx * time; tz = t.z + t.vz * time;
     if (type === 'through') { tx = t.x + t.vx * time * 0.5 + fwd * (7 + power * 9); tz = t.z + t.vz * time * 0.4; }
@@ -86,6 +87,7 @@ export function doPass(m, p, type, dx, dz, power = 0, target = null, err = 1) {
   if (type === 'lob') {
     const elev = d < 25 ? 0.7 : d < 40 ? 0.56 : 0.48, v = loftSpeedFor(d, elev) * weak;
     release(m, p, Math.cos(a) * v * Math.cos(elev), v * Math.sin(elev), Math.sin(a) * v * Math.cos(elev), 0, 'lob');
+    b.grip = 1;   // backspin: the ball checks up when it lands
   } else {
     const arrive = type === 'through' ? 5 + power * 2 : driven ? 11 + power * 5 : 9 + power * 4;
     const v = clamp(rollSpeedFor(d, arrive), 11, driven ? 28 : 24) * weak;

@@ -4,6 +4,12 @@ import { crest } from './art.js';
 
 export const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 
+/** Write a DOM property only when it differs: idle HUD frames cost no layout work. */
+function set(obj, key, value) {
+  const seen = obj._seen ??= {};
+  if (seen[key] !== value) { seen[key] = value; obj[key] = value; }
+}
+
 export class Hud {
   constructor(root) {
     root.innerHTML = `
@@ -20,7 +26,7 @@ export class Hud {
     const q = (s) => root.querySelector(s);
     this.el = { score: q('.score'), t0: q('.t0'), t1: q('.t1'), num: q('.num'), time: q('time'), card: q('.card'), badge: q('.card .emblem'), name: q('.card b'), stamina: q('.card u'), two: q('.card.two'), badge2: q('.card.two .emblem'), name2: q('.card.two b'), stamina2: q('.card.two u'), live: q('.live'), banner: q('.banner'), big: q('.big'), objective: q('.objective') };
     this.radar = q('.radar').getContext('2d');
-    this.bannerT = 0; this.bigT = 0;
+    this.bannerT = 0; this.bigT = 0; this.radarT = 0;
   }
   setup(match, kind) {
     const [a, b] = match.teams;
@@ -55,22 +61,24 @@ export class Hud {
   update(m, dt, extra) {
     if ((this.bannerT -= dt) <= 0) this.el.banner.classList.remove('on');
     if ((this.bigT -= dt) <= 0) this.el.big.classList.remove('on');
-    this.el.num.textContent = `${m.score[0]} - ${m.score[1]}`;
+    set(this.el.num, 'textContent', `${m.score[0]} - ${m.score[1]}`);
     const mm = Math.floor(m.clock / 60), ss = Math.floor(m.clock % 60);
-    this.el.time.textContent = m.mode === 'shootout' ? 'PENS' : m.rules.timed ? `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : 'PRACTICE';
-    this.el.objective.textContent = extra || '';
+    set(this.el.time, 'textContent', m.mode === 'shootout' ? 'PENS' : m.rules.timed ? `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : 'PRACTICE');
+    set(this.el.objective, 'textContent', extra || '');
     const c = m.controlledBy(m.local), other = m.controlledBy(1 - m.local);
     const behind = m.mode === 'shootout' || (m.phase === 'restart' && ['penalty', 'freekick'].includes(m.restart.type));
-    this.radar.canvas.style.display = behind ? 'none' : 'block';
+    set(this.radar.canvas.style, 'display', behind ? 'none' : 'block');
     const closeUp = m.phase === 'goal' && m.goalT > 1.1 && (m.mode === 'match' || m.mode === 'practice');
-    this.el.live.style.display = closeUp ? 'block' : 'none';
+    set(this.el.live.style, 'display', closeUp ? 'block' : 'none');
     document.body.classList.toggle('closeup', closeUp);
-    if (closeUp) this.radar.canvas.style.display = 'none';
-    this.el.card.style.display = c && !c.off && !closeUp ? 'flex' : 'none';
+    if (closeUp) set(this.radar.canvas.style, 'display', 'none');
+    set(this.el.card.style, 'display', c && !c.off && !closeUp ? 'flex' : 'none');
     const show2 = this.split && other && !other.off && !closeUp;
-    this.el.two.style.display = show2 ? 'flex' : 'none';
-    if (show2) { this.el.name2.textContent = `P2  ${other.num}  ${other.name.split(' ').pop().toUpperCase()}`; this.el.stamina2.style.width = other.stamina * 100 + '%'; }
-    if (c) { this.el.name.textContent = `${c.num}  ${c.name.split(' ').pop().toUpperCase()}`; this.el.stamina.style.width = c.stamina * 100 + '%'; }
+    set(this.el.two.style, 'display', show2 ? 'flex' : 'none');
+    if (show2) { set(this.el.name2, 'textContent', `P2  ${other.num}  ${other.name.split(' ').pop().toUpperCase()}`); set(this.el.stamina2.style, 'width', other.stamina * 100 + '%'); }
+    if (c) { set(this.el.name, 'textContent', `${c.num}  ${c.name.split(' ').pop().toUpperCase()}`); set(this.el.stamina.style, 'width', c.stamina * 100 + '%'); }
+    if ((this.radarT -= dt) > 0) return;
+    this.radarT = 1 / 15;
     const g = this.radar, W = 168, H = 110;
     g.clearRect(0, 0, W, H);
     g.strokeStyle = 'rgba(255,255,255,.35)'; g.strokeRect(4, 4, W - 8, H - 8);

@@ -3,6 +3,9 @@ import { TEAMS } from './teams/teams.js';
 import { FORMATIONS } from './teams/formations.js';
 import { STADIUMS } from './stadium/stadium.js';
 import { View, detectQuality } from './engine/view.js';
+import { Limiter } from './engine/governor.js';
+import { Smoother } from './engine/smooth.js';
+import { PerfPanel } from './ui/perf.js';
 import { Controls, PadInput, buzz } from './controls/touch.js';
 import { Pad, PadMenu, pads } from './controls/gamepad.js';
 import { connect, cleanTeam, cleanInput, cleanEvent, snapshot, applySnapshot, follow } from './net/online.js';
@@ -31,6 +34,7 @@ class App {
     this.menus = new Menus($('ui'), this);
     this.session = null; this.paused = false; this.acc = 0; this.last = performance.now();
     this.net = null;
+    this.limiter = new Limiter(); this.smooth = new Smoother(); this.perf = new PerfPanel();
     this.pad1 = new Pad(); this.pad2 = new Pad(); this.input2 = new PadInput(); this.padMenu = new PadMenu($('ui'));
     this.setupScreen();
     this.hud.root.querySelector('.pause').addEventListener('click', () => this.pause());
@@ -372,20 +376,28 @@ class App {
   // ---------- main loop ----------
   frame(now) {
     requestAnimationFrame((t) => this.frame(t));
+    // Full rate only while a match is being played; menus and pause screens need far less.
+    const s = this.session;
+    const playing = !!s && (this.presenting || !this.paused && !this.blocked && !this.finished);
+    const cap = playing ? settings.fps : s ? 20 : 30;
+    if (document.hidden || !this.limiter.ready(now, cap)) return;
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     this.pollPads(dt);
-    const s = this.session;
+    if (this.session !== s) return;
     this.fsButton.hidden = !canFullscreen() || !!s && !this.paused && !$('ui').classList.contains('on');
     if (!s) {
       const m = this.demo;
-      m.update(STEP); if (m.phase === 'half') m.secondHalf(); m.drain();
+      this.acc = Math.min(this.acc + dt, STEP * 4);
+      while (this.acc >= STEP) { this.acc -= STEP; m.update(STEP); if (m.phase === 'half') m.secondHalf(); m.drain(); }
       this.view.render(dt, { orbit: true });
+      this.perf.frame(settings.perf, dt, this.view, m, 0, 0);
       return;
     }
     const m = s.match, run = !this.paused && !this.blocked && !this.finished;
     const guest = s.kind === 'online' && m.local === 1;
     this.controls.active = run;
+    let simMs = 0;
     if (run) {
       this.updateControlMode(m, m.local, this.controls);
       this.pad1.apply(this.controls);
@@ -403,8 +415,10 @@ class App {
         const net = this.net?.role === 'host' && s.kind === 'online' ? this.net : null;
         if (net) other = now - net.heard > 600 ? IDLE() : net.input;
         this.acc = Math.min(this.acc + dt, STEP * 4);
+        const t0 = performance.now();
         while (this.acc >= STEP && !this.finished && !this.paused) {
           this.acc -= STEP;
+          this.smooth.record(m);
           m.update(STEP, input, other);
           input.actions = []; other.actions = [];
           const events = m.drain();
@@ -414,13 +428,20 @@ class App {
           if (net) net.out.push(...all);
           for (const e of all) this.handle(e);
         }
+        simMs = performance.now() - t0;
       }
-      this.view.adapt(dt);
+      this.view.adapt(dt, cap);
     }
     if (!this.session) return;
     this.sendState(m);
     this.view.target = s.drill && !s.drill.done ? s.drill.target : null;
+    // Draw between the last two physics steps so motion is even at any refresh rate.
+    const t1 = performance.now();
+    const smooth = run && !guest;
+    if (smooth) this.smooth.blend(m, this.acc / STEP);
     this.view.render(dt, { paused: !run && !this.presenting });
+    if (smooth) this.smooth.restore(m);
+    this.perf.frame(settings.perf, dt, this.view, m, simMs, performance.now() - t1);
     let extra = '';
     if (s.drill) extra = s.drill.key === 'dribbling' ? `Gates ${s.drill.score}/${s.drill.gates.length} · ${s.drill.time.toFixed(1)} s` : `${s.drill.def.name}: ${s.drill.score} scored · ${s.drill.tries}/${s.drill.def.attempts}`;
     if (s.shootout) extra = [0, 1].map((t) => `${m.teams[t].short} ${s.shootout.kicks[t].map((k) => (k ? '●' : '✕')).join('')}`).join('   ');

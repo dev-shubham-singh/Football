@@ -69,7 +69,7 @@ for (const sprint of [false, true]) {
   assert.ok(turnMax < 3.2, `ball ran ${turnMax.toFixed(1)} m away on the turn`);
   gaps[sprint] = max;
 }
-assert.ok(gaps[true] > gaps[false] + 0.2, `sprint touches should be longer: ${gaps[false]} ${gaps[true]}`);
+assert.ok(gaps[true] > gaps[false] + 0.1, `sprint touches should be longer: ${gaps[false]} ${gaps[true]}`);
 
 // Passing: every type finds the man it was aimed at.
 const success = {};

@@ -4,6 +4,6 @@
   "description": "Mobile 3D football game built with Three.js. No build step.",
   "type": "module",
   "private": true,
-  "scripts": { "start": "node tools/serve.mjs", "test": "node tests/sim.mjs 12 && node tests/modes.mjs && node tests/fuzz.mjs && node tests/gait.mjs && node tests/feel.mjs" },
+  "scripts": { "start": "node tools/serve.mjs", "test": "node tests/sim.mjs 12 && node tests/modes.mjs && node tests/fuzz.mjs && node tests/gait.mjs && node tests/feel.mjs && node tests/governor.mjs" },
   "engines": { "node": ">=18" }
 }

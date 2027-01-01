@@ -3,7 +3,7 @@ export const R = 0.11, G = 9.81;
 const DRAG = 0.011, ROLL = 1.7, BOUNCE = 0.62, POST_R = 0.07;
 
 export function makeBall() { return { x: 0, y: R, z: 0, vx: 0, vy: 0, vz: 0, spin: 0 }; }
-export function placeBall(b, x, z, y = R) { b.x = x; b.y = y; b.z = z; b.vx = b.vy = b.vz = b.spin = 0; }
+export function placeBall(b, x, z, y = R) { b.x = x; b.y = y; b.z = z; b.vx = b.vy = b.vz = b.spin = b.grip = 0; }
 
 /** Advance free-flight physics. Returns 'bounce' | 'post' | 'net' | null. */
 export function stepBall(b, dt) {
@@ -31,7 +31,10 @@ export function stepBall(b, dt) {
   b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
   if (b.y < R) {
     b.y = R;
-    if (b.vy < -1.2) { b.vy = -b.vy * BOUNCE; b.vx *= 0.86; b.vz *= 0.86; ev = 'bounce'; }
+    if (b.vy < -1.2) {
+      const hold = b.grip ? 0.55 : 0.86;
+      b.vy = -b.vy * BOUNCE; b.vx *= hold; b.vz *= hold; b.grip = 0; ev = 'bounce';
+    }
     else b.vy = 0;
   }
   return collideGoal(b, px, py, pz) || ev;

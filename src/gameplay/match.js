@@ -252,7 +252,7 @@ export class Match {
     }
     if (bd < 0.75 && b.y >= 0.9 && b.y < h + 0.45) {
       // An unmarked receiver away from goal brings the ball down instead of heading it on.
-      const takeDown = p === this.intended && nearestOpp(this, p) > 2.2 && Math.abs(this.dir[p.team] * PITCH.HL - p.x) > 16;
+      const takeDown = p === this.intended && nearestOpp(this, p) > 1.3 && Math.abs(this.dir[p.team] * PITCH.HL - p.x) > 16;
       if (b.y > 1.35 && !takeDown) {
         const d = this.dir[p.team];
         this.offsideHeader(p);
@@ -265,6 +265,7 @@ export class Match {
         // Chest control or body block.
         // Cushion it down to the feet (never upward, or the ball hovers on the chest).
         if (len(b.vx, b.vz) < 17) { b.vx = p.vx; b.vz = p.vz; b.vy = -2; b.y = 0.88; } else { b.vx *= -0.3; b.vz *= -0.3; }
+        b.grip = 0;
         p.cool = 0.15; this.touch(p); this.emit('block');
       }
       return true;
@@ -307,9 +308,10 @@ export class Match {
       // Assist: run onto an incoming pass when the stick is idle.
       if (len(x, z) < 0.15 && !this.owner && this.intended === p) {
         // Go to where the ball can be met, not to where it is now.
-        const near = dist(p, this.ball) < 3 && this.ball.y < 1.5;
+        const near = dist(p, this.ball) < 1.8 && this.ball.y < 1.5;
         const dx = (near ? this.ball.x : p.tx) - p.x, dz = (near ? this.ball.z : p.tz) - p.z, d = len(dx, dz) || 1;
-        const pace = clamp(d / 2, 0.3, 1);
+        const due = (p.due ?? 0) - this.clockReal;
+        const pace = due > d / 6 + 0.4 ? clamp(d / 4, 0.3, 0.8) : clamp(d / 1.5, 0.35, 1);
         if (d > 0.3) { x = dx / d * pace; z = dz / d * pace; }
       }
       const b = this.ball, o = this.owner;

@@ -103,3 +103,9 @@ The controller also works in the menus: stick to choose, A to select, B to go ba
 ## Animation credit
 
 Walk, jog, run, sprint and kick are baked from the [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu) (free to use; funded by NSF EIA-0196217), using the BVH conversion by cgspeed.com. Regenerate with `tools/bake-mocap.py`.
+
+## Performance and heat
+
+- The match is drawn at most 60 times a second (30 with the Frame rate setting), menus at 30 and the pause screen at 20, even on 90/120 Hz screens. Hidden tabs are paused.
+- If frames arrive late, resolution, shadows and confetti are stepped down, and stepped back up once frames are steady. Browsers expose no temperature reading, so this uses frame timing only.
+- Settings → Performance panel shows measured FPS, frame time, draw calls, memory objects and the current quality step.

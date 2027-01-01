@@ -6,6 +6,7 @@ import { createStadium, skyTexture, STADIUMS, TIMES } from '../stadium/stadium.j
 import { createFootballer, kitFor, colourClash } from '../players/model.js';
 import { Animator } from '../animations/animator.js';
 import { CameraRig } from '../camera/camera.js';
+import { Governor } from './governor.js';
 
 export function detectQuality() {
   const touch = navigator.maxTouchPoints > 1;
@@ -39,7 +40,16 @@ export class View {
     this.camera = new THREE.PerspectiveCamera(30, 2, 0.5, 600);
     this.rig = new CameraRig(this.camera);
     this.scene = null; this.time = 0; this.excite = 0.08;
-    this.fps = 60; this.slow = 0;
+    // Adaptive steps, cheapest to lose first: resolution, then shadows and confetti, then resolution again.
+    const r = this.ratio;
+    this.steps = [
+      { ratio: r, shadows: true, confetti: 1 },
+      { ratio: r * 0.85, shadows: true, confetti: 1 },
+      { ratio: r * 0.85, shadows: false, confetti: 0.5 },
+      { ratio: r * 0.72, shadows: false, confetti: 0.3 },
+      { ratio: r * 0.62, shadows: false, confetti: 0 },
+    ].map((s) => ({ ...s, ratio: Math.max(Math.min(r, 0.8), s.ratio) }));
+    this.governor = new Governor(this.steps.length);
     this.resize();
   }
   resize() {
@@ -52,9 +62,16 @@ export class View {
     if (!this.scene) return;
     this.scene.traverse((o) => {
       o.geometry?.dispose();
-      for (const m of [].concat(o.material || [])) { if (m !== this.playerMat && !m.shared) m.dispose(); }
+      for (const m of [].concat(o.material || [])) {
+        if (m === this.playerMat || m.shared) continue;
+        // Disposing a material does not release its texture.
+        if (m.map && !m.map.shared) m.map.dispose();
+        m.dispose();
+      }
       o.skeleton?.dispose();
     });
+    this.playerMat?.dispose();
+    this.sun?.dispose?.();
     this.scene.background?.dispose?.();
     this.scene = null; this.match = null;
   }
@@ -133,6 +150,7 @@ export class View {
     scene.add(this.confetti);
     this.rig.snap = true;
     this.excite = 0.08;
+    this.applyLevel();
     this.renderer.compile(scene, this.camera);
   }
 
@@ -292,15 +310,15 @@ export class View {
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** Lower the render resolution if the device cannot hold frame rate. */
-  adapt(dt) {
-    this.fps += (1 / Math.max(dt, 0.001) - this.fps) * 0.05;
-    this.slow = this.fps < 48 ? this.slow + dt : 0;
-    if (this.slow > 3 && this.ratio > 0.8) {
-      this.ratio = Math.max(0.8, this.ratio - 0.25);
-      this.renderer.setPixelRatio(this.ratio); this.resize();
-      this.slow = 0;
-    }
+  /** Feed one frame interval to the governor and apply whatever it decides. */
+  adapt(dt, target) {
+    if (this.governor.sample(dt, target)) this.applyLevel();
+  }
+  applyLevel() {
+    const s = this.steps[this.governor.level];
+    this.renderer.setPixelRatio(s.ratio); this.resize();
+    if (this.sun && this.quality === 'high') this.sun.castShadow = s.shadows;
+    if (this.confetti) this.confetti.geometry.setDrawRange(0, Math.floor(this.confetti.geometry.attributes.position.count * s.confetti));
   }
 }
 const R_BALL = 0.13;

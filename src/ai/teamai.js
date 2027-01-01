@@ -1,6 +1,7 @@
 import { clamp, len, dist, segDist } from '../core/math.js';
 import { PITCH } from '../core/config.js';
 import { predict } from '../physics/ball.js';
+import { intercept } from '../gameplay/receive.js';
 import { movePlayer, topSpeed } from '../players/player.js';
 import { doPass, doShot, doTackle, nearestOpp } from '../gameplay/actions.js';
 
@@ -21,7 +22,7 @@ export function offsideLine(m, team) {
 /** Assign a target position to every outfield player of both teams. */
 export function teamPlan(m) {
   const b = m.ball;
-  const path = m.owner ? null : predict(b, 2.4, 0.15);
+  const path = m.owner ? null : predict(b, 3.2, 0.1);
   for (let team = 0; team < 2; team++) {
     const d = m.dir[team], sk = skillOf(m, team);
     const mates = m.players.filter((p) => p.team === team && !p.off && p.slot.role !== 'GK');
@@ -44,6 +45,9 @@ export function teamPlan(m) {
       x = clamp(x, -PITCH.HL + 5, PITCH.HL - 6);
       p.tx = x * d; p.tz = clamp(z, -PITCH.HW + 1.5, PITCH.HW - 1.5); p.role2 = 'shape'; p.urgent = false;
     }
+
+    if (holding && m.owner && m.owner.slot.role !== 'GK') support(m, mates, m.owner, d, line);
+    spread(mates);
 
     if (!holding) {
       // Goal-side marking of opponents near each defender's zone.
@@ -72,15 +76,17 @@ export function teamPlan(m) {
       // The side that did not pass takes a moment to react.
       const late = m.intended && m.intended.team !== team && m.clockReal - m.kickAt < 0.45;
       for (const p of late ? [] : mates) {
-        const speed = topSpeed(p, true) * 0.82;
-        const s = path.find((q) => q.y < 1.6 && len(q.x - p.x, q.z - p.z) < speed * q.t + 0.5) || path[path.length - 1];
-        const t = s.t + len(s.x - p.x, s.z - p.z) / speed * 0.2;
+        const s = intercept(p, path);
+        const t = s.t - Math.max(0, s.slack) * 0.3;
         if (t < bt) { bt = t; best = p; bp = s; }
       }
-      if (m.intended && m.intended.team === team && !m.intended.off) {
-        const s = path.find((q) => q.y < 1.8 && len(q.x - m.intended.x, q.z - m.intended.z) < topSpeed(m.intended, true) * 0.8 * q.t + 0.5) || path[path.length - 1];
-        m.intended.tx = s.x; m.intended.tz = s.z; m.intended.urgent = true;
-        if (best === m.intended) best = null;
+      const r = m.intended;
+      if (r && r.team === team && !r.off) {
+        const s = intercept(r, path);
+        // Keep the run he is on unless the meeting point really moved: no weaving.
+        if (r.meet !== m.kickAt || len(s.x - r.tx, s.z - r.tz) > 0.7) { r.tx = s.x; r.tz = s.z; r.meet = m.kickAt; }
+        r.due = m.clockReal + s.t; r.urgent = true; r.role2 = 'receive';
+        if (best === r) best = null;
       }
       if (best) { best.tx = bp.x; best.tz = bp.z; best.urgent = true; }
       // A slow, free ball close by draws a second man as well.
@@ -103,6 +109,43 @@ export function teamPlan(m) {
   }
 }
 
+/** Two near team-mates offer a passing angle either side; a full-back overlaps outside his winger. */
+function support(m, mates, o, d, line) {
+  const ctl = m.controlledBy(o.team);
+  const free = mates.filter((p) => p !== o && p !== ctl && p.slot.role !== 'CB').sort((a, b) => dist(a, o) - dist(b, o));
+  for (let i = 0; i < Math.min(2, free.length); i++) {
+    const p = free[i], side = i === 0 ? (p.z >= o.z ? 1 : -1) : (free[0].z >= o.z ? -1 : 1);
+    let best = null, bs = -1e9;
+    // Ahead, square or behind: take whichever spot has a clear lane to the ball.
+    for (const [ax, az] of [[9, 8], [2, 12], [-7, 9]]) {
+      const x = clamp(o.x + d * ax, -PITCH.HL + 4, PITCH.HL - 5), z = clamp(o.z + side * az, -PITCH.HW + 2, PITCH.HW - 2);
+      let lane = 6;
+      for (const q of m.players) if (q.team !== o.team && !q.off) lane = Math.min(lane, segDist(q.x, q.z, o.x, o.z, x, z));
+      const s = lane * 3 + ax * 0.25 - len(x - p.x, z - p.z) * 0.3;
+      if (s > bs) { bs = s; best = [x, z]; }
+    }
+    p.tx = best[0]; p.tz = best[1]; p.role2 = 'support';
+  }
+  if (Math.abs(o.z) > 14 && o.x * d > -5) {
+    const back = mates.find((p) => (p.slot.role === 'LB' || p.slot.role === 'RB') && p !== o && p !== ctl && Math.sign(p.z) === Math.sign(o.z));
+    if (back) {
+      back.tx = d * clamp(Math.min(o.x * d + 14, line), -PITCH.HL + 5, PITCH.HL - 6);
+      back.tz = Math.sign(o.z) * (PITCH.HW - 3); back.role2 = 'overlap'; back.urgent = back.stamina > 0.4;
+    }
+  }
+}
+
+/** No two team-mates head for the same patch of grass. */
+function spread(mates) {
+  for (let i = 0; i < mates.length; i++) for (let j = i + 1; j < mates.length; j++) {
+    const a = mates[i], b = mates[j];
+    const dx = b.tx - a.tx, dz = b.tz - a.tz, d = len(dx, dz);
+    if (d >= 6) continue;
+    const k = (6 - d) / 2, nx = d > 0.1 ? dx / d : 0, nz = d > 0.1 ? dz / d : 1;
+    a.tx -= nx * k; a.tz -= nz * k; b.tx += nx * k; b.tz += nz * k;
+  }
+}
+
 export function aiMove(m, p, dt) {
   if (p.state !== 'run') return;
   const sk = skillOf(m, p.team);
@@ -117,7 +160,9 @@ export function aiMove(m, p, dt) {
   else if (m.intended === p && ballD < 6) opts.faceAt = Math.atan2(b.z - p.z, b.x - p.x);
   // Arrive under control: no faster than can be braked in the distance left.
   if (!p.urgent) opts.cap = Math.sqrt(2 * 3.5 * Math.max(0, d - 0.3));
-  if (d > (p.speedNow > 0.3 ? 0.4 : 1.1)) {
+  // A receiver times his run: brake onto the spot instead of sprinting through the ball's line.
+  else if (m.intended === p && p.role2 === 'receive' && p.due - m.clockReal > d / 7 + 0.25) opts.cap = Math.max(1.5, Math.sqrt(2 * 3.5 * d));
+  if (d > (p.speedNow > 0.3 || m.intended === p ? 0.35 : 1.1)) {
     const recovering = defender && (b.x - p.x) * dir < -8 && o0 && o0.team !== p.team;
     const breaking = attacker && o0?.team === p.team && b.x * dir > -10 && (p.tx - p.x) * dir > 7;
     const sprint = p.urgent ? p.stamina > 0.15 && d > 1.5 : p.stamina > 0.35 && d > 4 && (recovering || breaking);

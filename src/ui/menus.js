@@ -117,6 +117,7 @@ export class Menus {
   time(v) { this.set('time', v); }
   camera(v) { this.set('camera', v); }
   quality(v) { this.set('quality', v); }
+  fps(v) { this.set('fps', +v); }
   stadium(v) { this.cfg.stadium = v; this.store(); this.redraw(); }
   formation(v) { this.cfg.formation = v; this.store(); this.redraw(); }
   matchOptions(full = true) {
@@ -248,10 +249,12 @@ export class Menus {
   settings() {
     const range = (k, text, min, max, step) => `<div class="opt"><label>${text}</label><input type="range" data-set="${k}" min="${min}" max="${max}" step="${step}" value="${settings[k]}"></div>`;
     return this.page('Settings', `${this.chips('Graphics', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']].map(([v, t]) => [v, t, 'quality']), settings.quality)}
+      ${this.chips('Frame rate', [[60, '60 · smoothest', 'fps'], [30, '30 · cooler, saves battery', 'fps']], settings.fps)}
       ${this.chips('Camera', Object.entries(CAMERAS).map(([k, v]) => [k, v, 'camera']), settings.camera)}
       ${range('opacity', 'Button opacity', 0.25, 1, 0.05)}${range('size', 'Button size', 0.75, 1.3, 0.05)}${range('sound', 'Sound volume', 0, 1, 0.05)}${range('music', 'Music volume', 0, 1, 0.05)}
       <div class="opt"><label>Your name</label><input data-set="profile" maxlength="14" value="${esc(settings.profile)}"></div>
       <div class="opt"><label>Extra buttons (Lob, Finesse, Shield)</label><input type="checkbox" data-set="extraButtons" ${settings.extraButtons ? 'checked' : ''}></div>
+      <div class="opt"><label>Performance panel</label><input type="checkbox" data-set="perf" ${settings.perf ? 'checked' : ''}></div>
       <div class="opt"><label>Vibration</label><input type="checkbox" data-set="vibration" ${settings.vibration ? 'checked' : ''} ${canVibrate() ? '' : 'disabled'}>${canVibrate() ? '' : '<small>This browser does not support vibration (iPhone Safari included).</small>'}</div>
       <h4>How to play</h4><p>Left thumb: move. SPRINT: run. Tap PASS, THROUGH or SHOOT; hold longer for more power. Swipe up from PASS for a lob, and up from SHOOT for a curled finesse shot. Without the ball: TACKLE (swipe up to slide), hold PRESS for a second defender, SWITCH player.</p>
       <p>Keyboard: WASD or arrows, Shift sprint, J pass, I through, K shoot, L lob, U finesse, Space shield. Defending: J press, K tackle, L slide, I switch. F full screen, Esc pause.</p>

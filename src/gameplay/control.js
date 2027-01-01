@@ -64,21 +64,40 @@ export function dribble(m, o, dt) {
   }
 }
 
+/** Where he wants to take it: the stick, else his run, else away from the nearest marker or goalward. */
+function touchHeading(m, p) {
+  const stick = m.seatOf(p)?.input;
+  if (stick && len(stick.x, stick.z) > 0.2) return Math.atan2(stick.z, stick.x);
+  if (len(p.vx, p.vz) > 2) return Math.atan2(p.vz, p.vx);
+  let near = 3, x = m.dir[p.team], z = 0;
+  for (const o of m.players) if (o.team !== p.team && !o.off) {
+    const d = dist(o, p);
+    if (d < near && d > 0.01) { near = d; x = (p.x - o.x) / d + m.dir[p.team] * 0.3; z = (p.z - o.z) / d; }
+  }
+  return Math.atan2(z, x);
+}
+
 /** The receiving touch: kills most of the pace, never snaps the ball to the boot. */
 export function firstTouch(m, p, pressured) {
   const b = m.ball;
   const rel = len(b.vx - p.vx, b.vz - p.vz);
   const skill = p.attrs.dribbling / 100;
-  const difficulty = clamp((rel - 7) / 18, 0, 1) + (pressured ? 0.25 : 0) + clamp((len(p.vx, p.vz) - 4) / 8, 0, 0.4);
-  const heavy = Math.random() < clamp(difficulty * (1.25 - skill), 0.02, 0.6);
-  const keep = heavy ? 0.22 : 0.05;
   const speed = len(p.vx, p.vz);
-  const a = speed > 0.6 ? Math.atan2(p.vz, p.vx) : Math.atan2(b.z - p.z, b.x - p.x);
-  const nudge = speed > 0.6 ? speed * 0.85 + (heavy ? 2.2 : 0.5) : heavy ? 1.6 : 0.2;
-  b.vx = Math.cos(a) * nudge + b.vx * keep + (heavy ? (Math.random() - 0.5) * 2.5 : 0);
-  b.vz = Math.sin(a) * nudge + b.vz * keep + (heavy ? (Math.random() - 0.5) * 2.5 : 0);
+  const aim = touchHeading(m, p);
+  // A ball arriving from behind or dropping out of the air is harder to kill.
+  const incoming = len(b.vx, b.vz) > 2 ? Math.abs(angleDiff(Math.atan2(-b.vz, -b.vx), p.face)) : 0;
+  const difficulty = clamp((rel - 9) / 20, 0, 1) + (pressured ? 0.2 : 0) + clamp((speed - 4) / 10, 0, 0.3)
+    + clamp((incoming - 1.6) * 0.15, 0, 0.2) + (b.y > 0.7 ? 0.12 : 0);
+  const heavy = Math.random() < clamp(difficulty * (1.15 - skill), 0.02, 0.5);
+  const keep = heavy ? 0.2 : 0.04;
+  const nudge = heavy ? speed * 0.85 + 1.8 : speed > 0.6 ? speed * 0.85 + 0.5 : 0.5;
+  // He can only redirect it so far from where he is already going.
+  const a = speed > 2 ? Math.atan2(p.vz, p.vx) + clamp(angleDiff(aim, Math.atan2(p.vz, p.vx)), -0.6, 0.6) : aim;
+  b.vx = Math.cos(a) * nudge + b.vx * keep + (heavy ? (Math.random() - 0.5) * 2 : 0);
+  b.vz = Math.sin(a) * nudge + b.vz * keep + (heavy ? (Math.random() - 0.5) * 2 : 0);
   b.vy = 0; b.spin = 0;
   if (b.y > R + 0.3) b.vy = -1.5;
   p.touchT = 0.12; p.touchAnim = 0.22;
+  if (speed < 0.6) p.intent = a;
   m.emit('control', { heavy });
 }

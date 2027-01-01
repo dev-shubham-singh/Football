@@ -65,7 +65,9 @@ export function movePlayer(p, dx, dz, sprint, dt, speedMul = 1, opts = {}) {
     want *= clamp(1.25 - sharp * 0.5, 0.3, 1); // cut speed for a sharp turn
   }
   if (sharp <= 2.3 && turn) {
-    const rate = Math.min(9, (opts.ball ? GRIP * 0.85 : GRIP) / Math.max(speed, 0.5));
+    // Agile dribblers cut tighter; strong, heavy players a little wider.
+    const agile = 1 + ((p.attrs.dribbling ?? 70) - 70) * 0.004 - ((p.attrs.physical ?? 70) - 70) * 0.001;
+    const rate = Math.min(9, (opts.ball ? GRIP * 0.85 : GRIP) * clamp(agile, 0.9, 1.04) / Math.max(speed, 0.5));
     heading += clamp(turn, -rate * dt, rate * dt);
   }
 
